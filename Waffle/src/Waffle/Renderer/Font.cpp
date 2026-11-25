@@ -4,6 +4,7 @@
 #include "Waffle/Core/Log.h"
 #include "Waffle/Core/VFS.h"
 #include "Waffle/Renderer/Texture.h"
+#include "Waffle/Utils/PlatformUtils.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -21,23 +22,13 @@ namespace Waffle {
 	static constexpr int s_FirstChar = 32;
 	static constexpr int s_CharCount = 96;
 
-#if defined(WF_PLATFORM_WINDOWS)
-	#ifndef NOMINMAX
-	#define NOMINMAX
-	#endif
-	#include <windows.h>
-#endif
-
 	// Absolute path of the running executable; the default font must sit next to the binary no matter the working directory (project folders usually have no fonts).
 	static std::filesystem::path GetExecutableDirectory()
 	{
-#if defined(WF_PLATFORM_WINDOWS)
-	char buffer[MAX_PATH] = {};
-	DWORD len = GetModuleFileNameA(NULL, buffer, MAX_PATH);
-	if (len > 0 && len < MAX_PATH)
-		return std::filesystem::path(std::string(buffer, len)).parent_path();
-#endif
-	return std::filesystem::current_path();
+		std::filesystem::path exePath = PlatformUtils::GetExecutablePath();
+		if (!exePath.empty())
+			return exePath.parent_path();
+		return std::filesystem::current_path();
 	}
 
 	static bool ReadFontBytes(const std::filesystem::path& path, std::vector<uint8_t>& out)

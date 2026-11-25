@@ -5,9 +5,10 @@
 #include <Waffle/Renderer/RendererAPI.h>
 #include "RuntimeLayer.h"
 
+#include <Waffle/Utils/PlatformUtils.h>
+
 #include <filesystem>
 #include <fstream>
-#include <windows.h>
 
 namespace Waffle {
 
@@ -28,11 +29,10 @@ namespace Waffle {
 	// Game data lives next to the EXECUTABLE, not the cwd - shortcut/Hub launches with a different "Start in" found no game otherwise.
 	static std::filesystem::path GetExecutableDir()
 	{
-		char buffer[MAX_PATH];
-		DWORD len = GetModuleFileNameA(NULL, buffer, MAX_PATH);
-		if (len == 0 || len >= MAX_PATH)
+		std::filesystem::path exePath = PlatformUtils::GetExecutablePath();
+		if (exePath.empty())
 			return std::filesystem::current_path();
-		return std::filesystem::path(buffer).parent_path();
+		return exePath.parent_path();
 	}
 
 	Application* CreateApplication(ApplicationCommandLineArgs args)

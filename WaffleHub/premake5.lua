@@ -2,7 +2,6 @@ project "WaffleHub"
 	language "C++"
 	cppdialect "C++20"
 	staticruntime "off"
-	buildoptions { "/utf-8" }
 
 	targetdir ("%{wks.location}/bin/" .. outputdir .. "/%{prj.name}")
 	objdir ("%{wks.location}/bin-int/" .. outputdir .. "/%{prj.name}")
@@ -10,8 +9,7 @@ project "WaffleHub"
 	files
 	{
 		"src/**.h",
-		"src/**.cpp",
-		"../WaffleEditor/Resources/Icon.rc"
+		"src/**.cpp"
 	}
 
 	defines
@@ -42,7 +40,12 @@ project "WaffleHub"
 		"{COPYDIR} \"../WaffleEditor/Resources\" \"%{cfg.targetdir}/Resources\"",
 		"{COPYDIR} \"../WaffleEditor/Assets\" \"%{cfg.targetdir}/Assets\""
 	}
-	
+
+	filter "system:windows"
+		buildoptions { "/utf-8" }
+		systemversion "latest"
+		files { "../WaffleEditor/Resources/Icon.rc" }
+
 	-- The exe loads shaderc_shared.dll through the engine's shader compilation;
 	-- a player machine has neither the SDK nor it on PATH, so the DLL must
 	-- sit next to the exe.
@@ -55,30 +58,49 @@ project "WaffleHub"
 		}
 	end
 
-	filter "system:windows"
-		systemversion "latest"
+	filter "system:linux"
+		pic "on"
+		libdirs { "%{Librarydir.VulkanSDK}" }
+		linkoptions { "-Wl,-rpath,'$$ORIGIN'" }
+		local shadercSo = os.getenv("VULKAN_SDK")
+		shadercSo = shadercSo and (shadercSo .. "/lib/libshaderc_shared.so") or nil
+		if shadercSo and os.isfile(shadercSo) then
+			postbuildcommands
+			{
+				"{COPYFILE} \"" .. shadercSo .. "\" \"%{cfg.targetdir}/libshaderc_shared.so\""
+			}
+		end
+
+	filter {}
 
 	filter "configurations:Debug"
-		--kind "ConsoleApp" -- Only for debugging
 		kind "WindowedApp"
 		defines "WF_DEBUG"
 		runtime "Debug"
 		symbols "on"
-		linkoptions { "/IGNORE:4099" }
-		entrypoint "mainCRTStartup"
 
 	filter "configurations:Release"
 		kind "WindowedApp"
 		defines "WF_RELEASE"
 		runtime "Release"
 		optimize "on"
-		linkoptions { "/IGNORE:4099" }
-		entrypoint "mainCRTStartup"
 
 	filter "configurations:Dist"
 		kind "WindowedApp"
 		defines "WF_DIST"
 		runtime "Release"
 		optimize "on"
+
+	filter { "system:windows", "configurations:Debug" }
 		linkoptions { "/IGNORE:4099" }
 		entrypoint "mainCRTStartup"
+
+	filter { "system:windows", "configurations:Release" }
+		linkoptions { "/IGNORE:4099" }
+		entrypoint "mainCRTStartup"
+
+	filter { "system:windows", "configurations:Dist" }
+		linkoptions { "/IGNORE:4099" }
+		entrypoint "mainCRTStartup"
+
+	filter {}

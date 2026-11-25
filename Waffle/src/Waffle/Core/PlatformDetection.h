@@ -21,7 +21,6 @@
 	#error "Android is not supported!"
 #elif defined(__linux__)
 	#define WF_PLATFORM_LINUX
-	#error "Linux is not supported!"
 #else
 	#error "Unknown platform!"
 #endif

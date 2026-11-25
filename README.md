@@ -2,7 +2,7 @@
 ![Waffle Logo](https://raw.githubusercontent.com/Gorvvb/Waffle/main/WaffleEditor/Resources/Icons/logo.png)
 # Waffle
 
-Waffle is a 2D game engine for Windows, built around a C#-scripted ECS and a docking editor. Gameplay scripts are plain `.cs` files embedded with the real .NET runtime (CoreCLR) - no Mono, and no project files to maintain: drop a script next to your assets and the engine compiles it.
+Waffle is a 2D game engine for Windows and Linux, built around a C#-scripted ECS and a docking editor. Gameplay scripts are plain `.cs` files embedded with the real .NET runtime (CoreCLR) - no Mono, and no project files to maintain: drop a script next to your assets and the engine compiles it.
 
 ## Status
 
@@ -10,11 +10,20 @@ Version 2.0.0
 
 ## Requirements
 
+Windows:
 - Windows 10/11 x64
 - Git
 - Visual Studio 2026
 - .NET 10 SDK (for C# scripting)
 - Vulkan SDK (for the Vulkan backend)
+
+Linux (X11, x64):
+- A recent g++ or clang++ with C++20 support
+- Git, Python 3, Make
+- X11 and OpenGL development packages (Debian/Ubuntu: `libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libgl-dev`)
+- .NET 10 SDK (for C# scripting)
+- Vulkan SDK, or `libvulkan-dev` + `libshaderc-dev` + `libspirv-cross-dev` (for the Vulkan backend)
+- `zenity` or `kdialog` for native file dialogs
 
 ## Features
 
@@ -24,7 +33,6 @@ Version 2.0.0
 - Tilemaps with palette painting and merged colliders
 - In-engine UI system (buttons, text, images, progress bars)
 - CPU particle systems with inspector tuning and script-side bursts
-- Undo/Redo (Ctrl+Z / Ctrl+Y) for entity edits, gizmo moves and component changes
 - Background script compilation (play mode no longer blocks on the compiler)
 - Entity Component System (ECS) with C# scripting on an embedded .NET runtime
 - Box2D physics with triggers and render interpolation
@@ -32,32 +40,6 @@ Version 2.0.0
 - Multithreaded job system and event queue
 - Integrated editor with scene hierarchy, content browser, and asset tools
 - One-click export of standalone games (ships a self-contained .NET runtime - players need nothing installed)
-
-## Testing
-
-The engine ships with a test suite — run it after every change:
-
-```cmd
-python Scripts/RunTests.py
-```
-
-(Use `--no-build` to skip the build step.) The runner exits non-zero on any failure,
-so it can drop straight into CI.
-
-- **C++ unit tests** (`Tests/Unit`, `WaffleTests.exe`): serialization round-trips,
-  scene copy, undo snapshot restore, UUID guarantees, runtime config I/O, steering math.
-- **In-engine tests** (`Tests/TestProject`): a real project the player boots into -
-  17 managed assertions covering the script lifecycle, state machines, coroutines,
-  steering, blackboards, particles, physics, UI and transforms, plus log assertions
-  for zero Vulkan validation errors, zero malformed entities and clean script compilation.
-- The render pipeline is exercised by the test scene (sprites, circles, particles,
-  tilemap, UI, bloom + vignette post chain) and asserted validation-error-free -
-  **on both backends**: the suite runs the whole in-engine pass twice, once on
-  Vulkan and once on OpenGL (`WAFFLE_BACKEND` env var selects the backend, so
-  backend regressions can never hide behind the other pipeline).
-
-Adding a feature: add a `WTEST` in `Tests/Unit` for engine-internal logic and/or an
-`Expect()` in `EngineTests.cs` for anything script-facing, then run the suite.
 
 ## Building
 
@@ -67,22 +49,40 @@ Clone the repository:
 git clone https://github.com/Gorvvb/Waffle.git --recursive
 ```
 
-Then run the following scripts in order:
+### Windows
+
+Run the following scripts in order:
 
 ```cmd
 Scripts/Setup.bat
 Scripts/Win-GenProjects.bat
 ```
 
-`Win-GenProjects.bat` also builds the C# scripting assemblies (`Scripts/BuildScripting.py`; rerun it by hand after changing the engine's `Scripting/src` contract API).
+`Win-GenProjects.bat` also builds the C# scripting assemblies (`Scripts/BuildScripting.py`; rerun it by hand after changing the engine's `ScriptingPipeline/src` contract API).
 
 Open the generated project in Visual Studio and build.
 `Scripts/PackageRelease.bat` produces the release zip.
 
+### Linux
+
+Run the following scripts in order:
+
+```bash
+Scripts/Setup.sh
+Scripts/Linux-GenProjects.sh
+```
+
+`Setup.sh` downloads the Linux Premake binary if it is missing; `Linux-GenProjects.sh` generates Makefiles (`premake5 gmake2`) and builds the C# scripting assemblies. Then build:
+
+```bash
+make config=debug -j$(nproc)    # or config=release / config=dist
+```
+
+Binaries land in `bin/Debug-linux-x86_64/<App>/`. Run tests with `python3 Scripts/RunTests.py` (builds, runs the C++ unit tests, then boots the test project in the player on both render backends).
+
 ## Scripting Quick Look
 
-Gameplay scripts are plain `.cs` files under `Assets/Scripts/`. Lifecycle
-methods are magic messages - declare them by name, never `override`.
+Gameplay scripts are plain `.cs` files under `Assets/Scripts/`.
 Public fields show up in the inspector (`[Range]`/`[Tooltip]` supported).
 
 ```csharp

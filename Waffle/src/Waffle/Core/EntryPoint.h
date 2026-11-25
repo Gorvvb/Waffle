@@ -2,13 +2,17 @@
 
 #include "Waffle/Core/Base.h"
 #include "Waffle/Core/Application.h"
+#include "Waffle/Core/FatalSignal.h"
 
-#ifdef WF_PLATFORM_WINDOWS
+#if defined(WF_PLATFORM_WINDOWS) || defined(WF_PLATFORM_LINUX)
 
 extern Waffle::Application* Waffle::CreateApplication(ApplicationCommandLineArgs args);
 
 int main(int argc, char** argv)
 {
+	// Crashes print to stderr and exit instead of popping WER/debugger dialogs (the handler is otherwise dead code).
+	Waffle::FatalSignal::Install();
+
 	Waffle::Log::Init();
 
 	WF_PROFILE_BEGIN_SESSION("Startup", "WaffleProfile-Startup.json");

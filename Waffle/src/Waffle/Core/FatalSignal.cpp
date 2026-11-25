@@ -6,7 +6,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <csignal>
+#ifdef WF_PLATFORM_WINDOWS
 #include <io.h>
+#else
+#include <unistd.h>
+#endif
 #include <exception>
 
 namespace Waffle {
@@ -28,7 +32,11 @@ namespace Waffle {
 		if (active.exchange(true))
 			Die(); // nested fault while handling - bail out immediately
 
-		auto writeStr = [](const char* s) { _write(2, s, (unsigned int)strlen(s)); };
+	#ifdef WF_PLATFORM_WINDOWS
+	auto writeStr = [](const char* s) { _write(2, s, (unsigned int)strlen(s)); };
+#else
+	auto writeStr = [](const char* s) { ssize_t ignored = write(2, s, strlen(s)); (void)ignored; };
+#endif
 		writeStr("FATAL SIGNAL RECEIVED: ");
 		writeStr(what);
 		writeStr("\n");

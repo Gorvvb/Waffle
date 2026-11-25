@@ -588,7 +588,7 @@ namespace Waffle {
 
 				// Update scripts
 				{
-					CSharpScriptEngine::OnRuntimeUpdate(this, ts);
+				CSharpScriptEngine::OnRuntimeUpdate(this, ts);
 
 				}
 
@@ -749,7 +749,7 @@ namespace Waffle {
 			if (mainCameraComp)
 				DrawCameraBackground(*mainCameraComp, cameraTransform);
 
-			GatherAndDrawRenderItems();
+						GatherAndDrawRenderItems();
 
 			Renderer2D::EndScene();
 		}

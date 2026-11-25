@@ -28,7 +28,7 @@ namespace Waffle {
 		EditorCamera() = default;
 		EditorCamera(float fov, float aspectRatio, float nearClip, float farClip);
 
-		void OnUpdate(Timestep ts);
+		void OnUpdate(Timestep ts, bool allowInput = true);
 		void OnEvent(Event& e);
 
 		inline float GetDistance() const { return m_Distance; }

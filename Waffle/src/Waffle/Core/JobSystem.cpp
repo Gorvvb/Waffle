@@ -57,15 +57,15 @@ namespace Waffle {
 	{
 		if (!job) return;
 
-		// A job submitted after Shutdown has no workers left to run it - dropping is the only safe option.
-		if (s_Shutdown.load(std::memory_order_acquire))
-		{
-			WF_CORE_WARN("JobSystem::Execute called after shutdown - job dropped");
-			return;
-		}
-
+		// Check-and-push under one lock: a job submitted racing Shutdown would otherwise slip past
+		// the atomic check and sit in the queue forever with no workers left to run it.
 		{
 			std::lock_guard<std::mutex> lock(s_QueueMutex);
+			if (s_Shutdown.load(std::memory_order_relaxed))
+			{
+				WF_CORE_WARN("JobSystem::Execute called after shutdown - job dropped");
+				return;
+			}
 			s_JobQueue.push(job);
 			s_ActiveJobs++;
 		}
@@ -108,11 +108,8 @@ namespace Waffle {
 				WF_CORE_ERROR("JobSystem: job threw an unknown exception");
 			}
 
-			// Decrement under the queue mutex.
-			{
-				std::lock_guard<std::mutex> lock(s_QueueMutex);
-				s_ActiveJobs--;
-			}
+			// Already atomic - no lock needed (the queue lock is contended by producers; the counter isn't).
+			s_ActiveJobs--;
 		}
 	}
 

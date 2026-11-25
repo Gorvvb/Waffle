@@ -16,6 +16,9 @@
 
 #include <glm/gtc/type_ptr.hpp>
 
+#include <algorithm>
+#include <cctype>
+
 namespace Waffle {
 
 	extern std::filesystem::path g_AssetPath;
@@ -31,13 +34,17 @@ namespace Waffle {
 		m_SelectionContext = {};
 		// Clear a stale m_RenamingEntity or the Delete-key handler stays disabled after a scene switch mid-rename.
 		m_RenamingEntity = {};
+		m_FocusRename = false;
+		m_RenameWasActive = false;
+		m_RenameAncestors.clear();
+		m_SearchBuffer[0] = '\0';
+		m_FilterVisibleEntities.clear();
 	}
 
 	void SceneHierarchyPanel::OnImGuiRender()
 	{
-		ImGui::Begin("Scene Hierarchy");
-
-		if (m_Context)
+		const bool hierarchyVisible = ImGui::Begin("Scene Hierarchy");
+		if (hierarchyVisible && m_Context)
 		{
 			if (m_PrefabEditMode)
 			{
@@ -51,28 +58,74 @@ namespace Waffle {
 					ImGui::SetTooltip("Save the prefab and return to the scene");
 
 				std::string source = m_PrefabSourceSceneName.empty() ? "Untitled" : m_PrefabSourceSceneName;
-				ImGui::TextColored(ImVec4(0.95f, 0.62f, 0.25f, 1.0f), "Editing Prefab: %s", m_PrefabName.c_str());
-				ImGui::TextDisabled("Scene: %s  (changes apply on Back / Ctrl+S)", source.c_str());
+				ImGui::TextColored(UI::Theme::Accent, "Prefab: %s", m_PrefabName.c_str());
+				ImGui::TextWrapped("From %s. Save with Ctrl+S or return to apply changes.", source.c_str());
 			}
 			else
 			{
 				std::string sceneName = m_Context->GetName();
 				if (sceneName.empty())
 					sceneName = "Untitled";
-				ImGui::Text("Active Scene: %s", sceneName.c_str());
+				ImGui::TextColored(UI::Theme::TextDim, "ACTIVE SCENE");
+				ImGui::TextWrapped("%s", sceneName.c_str());
 			}
-			ImGui::TextDisabled("Right-click to create objects");
+
+			ImGui::Spacing();
+			const float createWidth = ImGui::CalcTextSize("+ Create").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+			ImGui::SetNextItemWidth(std::max(40.0f, ImGui::GetContentRegionAvail().x - createWidth - ImGui::GetStyle().ItemSpacing.x));
+			ImGui::InputTextWithHint("##EntitySearch", "Search entities...", m_SearchBuffer, sizeof(m_SearchBuffer));
+			ImGui::SameLine();
+			if (UI::AccentButton("+ Create", ImVec2(createWidth, 0.0f)))
+				ImGui::OpenPopup("CreateEntity");
+			if (ImGui::BeginPopup("CreateEntity"))
+			{
+				DrawCreateMenu();
+				ImGui::EndPopup();
+			}
+			if (m_SearchBuffer[0] != '\0')
+			{
+				ImGui::TextDisabled("Matching names and their parents");
+				ImGui::SameLine();
+				if (UI::GhostButton("Clear##EntitySearch"))
+					m_SearchBuffer[0] = '\0';
+			}
 			ImGui::Separator();
 
 			auto view = m_Context->m_Registry.view<TagComponent>();
+			const bool filtering = m_SearchBuffer[0] != '\0';
+			m_FilterVisibleEntities.clear();
+			uint32_t entityCount = 0;
+			uint32_t matchCount = 0;
+			std::string query = m_SearchBuffer;
+			std::transform(query.begin(), query.end(), query.begin(), [](unsigned char c) { return (char)std::tolower(c); });
 
 			// Sort by UUID so the list doesn't reverse after every save/load (registry order flips on deserialize).
 			std::vector<entt::entity> roots;
 			for (auto entityID : view)
 			{
 				Entity entity{ entityID, m_Context.get() };
+				++entityCount;
 				if (!entity.HasComponent<RelationshipComponent>() || entity.GetComponent<RelationshipComponent>().Parent == 0)
 					roots.push_back(entityID);
+
+				if (filtering)
+				{
+					std::string name = entity.GetComponent<TagComponent>().Tag;
+					std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+					if (name.find(query) != std::string::npos)
+					{
+						++matchCount;
+						// Keep the path to each match visible, even when its parents do not match.
+						Entity ancestor = entity;
+						while (ancestor && m_FilterVisibleEntities.insert((uint64_t)ancestor.GetUUID()).second)
+						{
+							if (!ancestor.HasComponent<RelationshipComponent>())
+								break;
+							UUID parentID = ancestor.GetComponent<RelationshipComponent>().Parent;
+							ancestor = parentID == 0 ? Entity{} : m_Context->GetEntityByUUID(parentID);
+						}
+					}
+				}
 			}
 			std::sort(roots.begin(), roots.end(), [this](entt::entity a, entt::entity b)
 				{
@@ -80,6 +133,24 @@ namespace Waffle {
 						< (uint64_t)m_Context->m_Registry.get<IDComponent>(b).ID;
 				});
 
+			// The tree scrolls independently so search and scene totals remain visible.
+			ImGui::BeginChild("##EntityTree", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()), false);
+			if (m_SelectionContext && !m_RenamingEntity && !ImGui::IsAnyItemActive()
+				&& (!filtering || m_FilterVisibleEntities.count((uint64_t)m_SelectionContext.GetUUID()) != 0)
+				&& ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_F2))
+				BeginEntityRename(m_SelectionContext);
+			if (entityCount == 0)
+			{
+				ImGui::Spacing();
+				ImGui::TextColored(UI::Theme::TextDim, "Your scene starts here");
+				ImGui::TextWrapped("Use + Create to add an object, or drag a prefab from Assets.");
+			}
+			else if (filtering && matchCount == 0)
+			{
+				ImGui::Spacing();
+				ImGui::TextColored(UI::Theme::TextDim, "No matching entities");
+				ImGui::TextWrapped("Try another name or clear the search to view the scene.");
+			}
 			for (auto entityID : roots)
 			{
 				DrawEntityNode(Entity{ entityID, m_Context.get() });
@@ -94,11 +165,11 @@ namespace Waffle {
 				m_SelectionContext = {};
 			}
 
-			if (ImGui::IsMouseDown(0) && ImGui::IsWindowHovered())
-				m_SelectionContext = {};
-
 			// Drop onto empty hierarchy space: entities are unparented; Content Browser prefabs become root entities.
-			ImGui::Dummy(ImGui::GetContentRegionAvail());
+			ImVec2 emptyArea = ImGui::GetContentRegionAvail();
+			ImGui::Dummy(ImVec2(std::max(emptyArea.x, 1.0f), std::max(emptyArea.y, ImGui::GetFrameHeight())));
+			if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+				m_SelectionContext = {};
 			if (ImGui::BeginDragDropTarget())
 			{
 				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SCENE_HIERARCHY_ENTITY"))
@@ -110,7 +181,7 @@ namespace Waffle {
 				}
 				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
 				{
-					const wchar_t* pathStr = (const wchar_t*)payload->Data;
+					const PathChar* pathStr = (const PathChar*)payload->Data;
 					std::filesystem::path path = std::filesystem::path(g_AssetPath) / pathStr;
 					std::string ext = path.extension().string();
 					for (auto& c : ext) c = (char)tolower(c);
@@ -132,79 +203,106 @@ namespace Waffle {
 			// Right-click on a blank space: the Create menu.
 			if (ImGui::BeginPopupContextWindow(0, 1 | ImGuiPopupFlags_NoOpenOverItems))
 			{
-				if (ImGui::MenuItem("Empty Object"))
-				{
-					m_SelectionContext = m_Context->CreateEntity("Empty Entity");
-				}
-
-				ImGui::Separator();
-
-				if (ImGui::BeginMenu("UI"))
-				{
-					if (ImGui::MenuItem("Button"))
-					{
-						m_SelectionContext = CreateUIElement("UI Button");
-						m_SelectionContext.GetComponent<TransformComponent>().Scale = { 240.0f, 64.0f, 1.0f };
-						m_SelectionContext.AddComponent<UIButtonComponent>();
-					}
-					if (ImGui::MenuItem("Text"))
-					{
-						m_SelectionContext = CreateUIElement("UI Text");
-						m_SelectionContext.AddComponent<UITextComponent>();
-					}
-					if (ImGui::MenuItem("Image"))
-					{
-						m_SelectionContext = CreateUIElement("UI Image");
-						m_SelectionContext.AddComponent<UIImageComponent>();
-					}
-					if (ImGui::MenuItem("Progress Bar"))
-					{
-						m_SelectionContext = CreateUIElement("UI Progress Bar");
-						m_SelectionContext.GetComponent<TransformComponent>().Scale = { 320.0f, 28.0f, 1.0f };
-						m_SelectionContext.AddComponent<UIProgressBarComponent>();
-					}
-					ImGui::Separator();
-					if (ImGui::MenuItem("Canvas"))
-					{
-						Entity canvas = m_Context->CreateEntity("UI Canvas");
-						canvas.AddComponent<UICanvasComponent>();
-						m_SelectionContext = canvas;
-					}
-					ImGui::EndMenu();
-				}
-
-				ImGui::Separator();
-
-				if (ImGui::MenuItem("Tilemap"))
-				{
-					Entity tilemap = m_Context->CreateEntity("Tilemap");
-					tilemap.AddComponent<TilemapComponent>();
-					m_SelectionContext = tilemap;
-				}
-
-				if (ImGui::MenuItem("Particle System"))
-				{
-					Entity particles = m_Context->CreateEntity("Particle System");
-					particles.AddComponent<ParticleSystemComponent>();
-					m_SelectionContext = particles;
-				}
-
+				DrawCreateMenu();
 				ImGui::EndPopup();
 			}
+			ImGui::EndChild();
+			ImGui::Separator();
+			if (filtering)
+				ImGui::TextDisabled("%u match%s  /  %u entities", matchCount, matchCount == 1 ? "" : "es", entityCount);
+			else
+				ImGui::TextDisabled("%u entit%s  |  %zu root%s", entityCount, entityCount == 1 ? "y" : "ies", roots.size(), roots.size() == 1 ? "" : "s");
+		}
+		else if (hierarchyVisible)
+		{
+			ImGui::TextColored(UI::Theme::TextDim, "No active scene");
+			ImGui::TextWrapped("Open or create a project to start building a scene.");
+		}
+		ImGui::End();
 
-			ImGui::End();
-
-			ImGui::Begin("Properties");
+		if (ImGui::Begin("Properties"))
+		{
 			if (m_SelectionContext)
 			{
 				DrawComponents(m_SelectionContext);
 			}
-			ImGui::End();
+			else
+			{
+				ImGui::Spacing();
+				ImGui::TextColored(UI::Theme::TextDim, "Select an entity");
+				ImGui::TextWrapped("Choose an object in the scene or hierarchy to edit its transform and components.");
+				ImGui::Spacing();
+				ImGui::TextDisabled("Double-click a hierarchy name to rename it.");
+			}
 		}
+		ImGui::End();
+	}
+
+	void SceneHierarchyPanel::DrawCreateMenu()
+	{
+		Entity previousSelection = m_SelectionContext;
+		if (ImGui::MenuItem("Empty Object"))
+		{
+			m_SelectionContext = m_Context->CreateEntity("Empty Entity");
+			UndoManager::NotifyEntityCreated(m_SelectionContext);
+		}
+		if (ImGui::MenuItem("Sprite"))
+		{
+			m_SelectionContext = m_Context->CreateEntity("Sprite");
+			m_SelectionContext.AddComponent<SpriteRendererComponent>();
+			UndoManager::NotifyEntityCreated(m_SelectionContext);
+		}
+		if (ImGui::MenuItem("Camera"))
+		{
+			m_SelectionContext = m_Context->CreateEntity("Camera");
+			m_SelectionContext.AddComponent<CameraComponent>();
+			UndoManager::NotifyEntityCreated(m_SelectionContext);
+		}
+		ImGui::Separator();
+		if (ImGui::BeginMenu("UI"))
+		{
+			if (ImGui::MenuItem("Button"))
+				m_SelectionContext = CreateUIElement("UI Button", [](Entity entity) {
+					entity.GetComponent<TransformComponent>().Scale = { 240.0f, 64.0f, 1.0f };
+					entity.AddComponent<UIButtonComponent>();
+				});
+			if (ImGui::MenuItem("Text"))
+				m_SelectionContext = CreateUIElement("UI Text", [](Entity entity) { entity.AddComponent<UITextComponent>(); });
+			if (ImGui::MenuItem("Image"))
+				m_SelectionContext = CreateUIElement("UI Image", [](Entity entity) { entity.AddComponent<UIImageComponent>(); });
+			if (ImGui::MenuItem("Progress Bar"))
+				m_SelectionContext = CreateUIElement("UI Progress Bar", [](Entity entity) {
+					entity.GetComponent<TransformComponent>().Scale = { 320.0f, 28.0f, 1.0f };
+					entity.AddComponent<UIProgressBarComponent>();
+				});
+			ImGui::Separator();
+			if (ImGui::MenuItem("Canvas"))
+			{
+				m_SelectionContext = m_Context->CreateEntity("UI Canvas");
+				m_SelectionContext.AddComponent<UICanvasComponent>();
+				UndoManager::NotifyEntityCreated(m_SelectionContext);
+			}
+			ImGui::EndMenu();
+		}
+		ImGui::Separator();
+		if (ImGui::MenuItem("Tilemap"))
+		{
+			m_SelectionContext = m_Context->CreateEntity("Tilemap");
+			m_SelectionContext.AddComponent<TilemapComponent>();
+			UndoManager::NotifyEntityCreated(m_SelectionContext);
+		}
+		if (ImGui::MenuItem("Particle System"))
+		{
+			m_SelectionContext = m_Context->CreateEntity("Particle System");
+			m_SelectionContext.AddComponent<ParticleSystemComponent>();
+			UndoManager::NotifyEntityCreated(m_SelectionContext);
+		}
+		if (m_SelectionContext != previousSelection)
+			m_SearchBuffer[0] = '\0';
 	}
 
 	// Creates a UI element entity: RectTransform + mirrored transform, parented to the scene's UI canvas when one exists.
-	Entity SceneHierarchyPanel::CreateUIElement(const std::string& name)
+	Entity SceneHierarchyPanel::CreateUIElement(const std::string& name, const std::function<void(Entity)>& initialize)
 	{
 		Entity element = m_Context->CreateEntity(name);
 		// CreateEntity already gives every entity a TransformComponent - adding another tripped the duplicate-component assert.
@@ -231,6 +329,8 @@ namespace Waffle {
 			canvas.AddComponent<UICanvasComponent>();
 		}
 		m_Context->ParentEntity(element, canvas);
+		if (initialize)
+			initialize(element);
 
 		// A new canvas + its first element undo/redo as one subtree; element alone otherwise.
 		if (canvasCreated)
@@ -246,11 +346,40 @@ namespace Waffle {
 		m_SelectionContext = entity;
 	}
 
+	void SceneHierarchyPanel::BeginEntityRename(Entity entity)
+	{
+		UndoManager::CaptureBefore(entity);
+		m_SelectionContext = entity;
+		m_RenamingEntity = entity;
+		std::snprintf(m_RenameBuffer, sizeof(m_RenameBuffer), "%s", entity.GetComponent<TagComponent>().Tag.c_str());
+		m_FocusRename = true;
+		m_RenameWasActive = false;
+		m_RenameAncestors.clear();
+		Entity ancestor = entity;
+		while (ancestor && ancestor.HasComponent<RelationshipComponent>())
+		{
+			UUID parentID = ancestor.GetComponent<RelationshipComponent>().Parent;
+			if (parentID == 0 || !m_RenameAncestors.insert((uint64_t)parentID).second)
+				break;
+			ancestor = m_Context->GetEntityByUUID(parentID);
+		}
+	}
+
 	void SceneHierarchyPanel::DrawEntityNode(Entity entity)
 	{
+		const bool filtering = m_SearchBuffer[0] != '\0';
+		if (filtering && m_FilterVisibleEntities.find((uint64_t)entity.GetUUID()) == m_FilterVisibleEntities.end())
+			return;
 		auto& tag = entity.GetComponent<TagComponent>().Tag;
 		
 		bool hasChildren = entity.HasComponent<RelationshipComponent>() && !entity.GetComponent<RelationshipComponent>().Children.empty();
+		if (filtering && hasChildren)
+		{
+			hasChildren = false;
+			for (UUID child : entity.GetComponent<RelationshipComponent>().Children)
+				if (m_FilterVisibleEntities.find((uint64_t)child) != m_FilterVisibleEntities.end())
+					hasChildren = true;
+		}
 		ImGuiTreeNodeFlags flags = ((m_SelectionContext == entity) ? ImGuiTreeNodeFlags_Selected : 0) | ImGuiTreeNodeFlags_OpenOnArrow;
 		flags |= ImGuiTreeNodeFlags_SpanAvailWidth;
 		if (!hasChildren)
@@ -263,30 +392,40 @@ namespace Waffle {
 		{
 			ImGui::PushID((void*)(uint64_t)(uint32_t)entity);
 			ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-			if (ImGui::InputText("##TagInlineRename", m_RenameBuffer, sizeof(m_RenameBuffer), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll))
+			if (m_FocusRename)
 			{
-				std::string newTag = std::string(m_RenameBuffer);
-				tag = newTag.empty() ? "Empty Entity" : newTag;
-				m_RenamingEntity = {};
+				ImGui::SetKeyboardFocusHere();
+				m_FocusRename = false;
 			}
-
-			if (ImGui::IsItemDeactivated() && !ImGui::IsKeyPressed(ImGuiKey_Escape))
-			{
-				std::string newTag = std::string(m_RenameBuffer);
-				tag = newTag.empty() ? "Empty Entity" : newTag;
-				m_RenamingEntity = {};
-			}
-
+			const bool submitted = ImGui::InputText("##TagInlineRename", m_RenameBuffer, sizeof(m_RenameBuffer), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+			const bool renameDeactivated = m_RenameWasActive && ImGui::IsItemDeactivated();
+			m_RenameWasActive |= ImGui::IsItemActive();
 			if (ImGui::IsKeyPressed(ImGuiKey_Escape))
 			{
 				m_RenamingEntity = {};
+				m_RenameAncestors.clear();
+			}
+			else if (submitted || renameDeactivated)
+			{
+				std::string newTag = std::string(m_RenameBuffer);
+				tag = newTag.empty() ? "Empty Entity" : newTag;
+				UndoManager::Commit(entity);
+				m_RenamingEntity = {};
+				m_RenameAncestors.clear();
 			}
 
 			ImGui::PopID();
 		}
 		else
 		{
-			opened = ImGui::TreeNodeEx((void*)(uint64_t)(uint32_t)entity, flags, tag.c_str());
+			if (hasChildren && (filtering || m_RenameAncestors.count((uint64_t)entity.GetUUID()) != 0))
+				ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+			const bool disabled = entity.HasComponent<DisabledComponent>();
+			if (disabled)
+				ImGui::PushStyleColor(ImGuiCol_Text, UI::Theme::TextFaint);
+			opened = ImGui::TreeNodeEx((void*)(uint64_t)(uint32_t)entity, flags, "%s", tag.c_str());
+			if (disabled)
+				ImGui::PopStyleColor();
 		}
 
 		if (!isRenaming && ImGui::IsItemClicked())
@@ -296,9 +435,7 @@ namespace Waffle {
 
 		if (!isRenaming && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
 		{
-			m_RenamingEntity = entity;
-			memset(m_RenameBuffer, 0, sizeof(m_RenameBuffer));
-			strncpy_s(m_RenameBuffer, sizeof(m_RenameBuffer), tag.c_str(), _TRUNCATE);
+			BeginEntityRename(entity);
 		}
 
 		// Drag Source
@@ -324,7 +461,7 @@ namespace Waffle {
 			}
 			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
 			{
-				const wchar_t* pathStr = (const wchar_t*)payload->Data;
+				const PathChar* pathStr = (const PathChar*)payload->Data;
 				std::filesystem::path path = std::filesystem::path(g_AssetPath) / pathStr;
 				std::string ext = path.extension().string();
 				for (auto& c : ext) c = (char)tolower(c);
@@ -372,11 +509,9 @@ namespace Waffle {
 		bool entityDuplicated = false;
 		if (ImGui::BeginPopupContextItem())
 		{
-			if (ImGui::MenuItem("Rename"))
+			if (ImGui::MenuItem("Rename", "F2"))
 			{
-				m_RenamingEntity = entity;
-				memset(m_RenameBuffer, 0, sizeof(m_RenameBuffer));
-				strncpy_s(m_RenameBuffer, sizeof(m_RenameBuffer), tag.c_str(), _TRUNCATE);
+				BeginEntityRename(entity);
 			}
 			if (ImGui::MenuItem("Duplicate Entity"))
 				entityDuplicated = true;
@@ -439,24 +574,29 @@ namespace Waffle {
 		if (entity.HasComponent<T>())
 		{
 			auto& component = entity.GetComponent<T>();
-			ImVec2 contentRegionAvailable = ImGui::GetContentRegionAvail();
+			ImGui::PushID((void*)typeid(T).hash_code());
 
 			ImGuiEx::ScopedStyle framePadding(ImGuiStyleVar_FramePadding, ImVec2{ 4, 4 });
 			float lineHeight = ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2.0f;
+			float settingsWidth = ImGui::CalcTextSize("...").x + ImGui::GetStyle().FramePadding.x * 2.0f;
 
 			ImGui::Separator();
 			bool open = ImGui::TreeNodeEx((void*)typeid(T).hash_code(), treeNodeFlags, "%s", name.c_str());
 
-			ImGui::SameLine(contentRegionAvailable.x - (lineHeight * 0.5f));
-			if (ImGui::Button("+", ImVec2{ lineHeight, lineHeight }))
+			ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - settingsWidth - 4.0f);
+			if (UI::GhostButton("...", ImVec2{ settingsWidth, lineHeight }))
 			{
 				ImGui::OpenPopup("ComponentSettings");
 			}
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Component settings");
 
 			bool removeComponent = false;
 			if (ImGui::BeginPopup("ComponentSettings"))
 			{
-				if (ImGui::MenuItem("Remove Component"))
+				if constexpr (std::is_same_v<T, TransformComponent>)
+					ImGui::TextDisabled("Every entity needs a transform.");
+				else if (ImGui::MenuItem("Remove Component"))
 					removeComponent = true;
 				ImGui::EndPopup();
 			}
@@ -473,12 +613,15 @@ namespace Waffle {
 				entity.RemoveComponent<T>();
 				UndoManager::Commit(entity);
 			}
+			ImGui::PopID();
 		}
 	}
 
 	void SceneHierarchyPanel::DrawComponents(Entity entity)
 	{
 		ImVec2 contentRegionAvailable = ImGui::GetContentRegionAvail();
+		ImGui::PushID((void*)(uint64_t)(uint32_t)entity);
+		ImGui::TextColored(UI::Theme::TextDim, "ENTITY");
 
 		if (entity.HasComponent<TagComponent>())
 		{
@@ -487,16 +630,11 @@ namespace Waffle {
 
 			char buffer[256];
 			memset(buffer, 0, sizeof(buffer));
-			strncpy_s(buffer, sizeof(buffer), tag.c_str(), _TRUNCATE);
+			std::snprintf(buffer, sizeof(buffer), "%s", tag.c_str());
 
-			float buttonWidth = 120.0f;
-			float labelWidth = 35.0f;
 			float dotWidth = 18.0f;
-			float tagWidth = contentRegionAvailable.x - labelWidth - buttonWidth - dotWidth - 15.0f;
+			float tagWidth = contentRegionAvailable.x - dotWidth - ImGui::GetStyle().ItemSpacing.x;
 			if (tagWidth < 50.0f) tagWidth = 50.0f;
-
-			ImGui::Text("Tag");
-			ImGui::SameLine();
 
 			// Visibility dot: amber = visible in viewport and game, hollow = hidden; toggles DisabledComponent (the state Lua SetActive controls), so it persists and applies at runtime.
 			bool entityHidden = entity.HasComponent<DisabledComponent>();
@@ -506,18 +644,22 @@ namespace Waffle {
 			ImGui::InvisibleButton("##dot", ImVec2(dotWidth, dotHeight));
 			bool dotHovered = ImGui::IsItemHovered();
 			if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+			{
+				UndoManager::CaptureBefore(entity);
 				m_Context->SetEntityHidden(entity, !entityHidden);
+				UndoManager::Commit(entity);
+				entityHidden = !entityHidden;
+			}
 
 			ImDrawList* dotDrawList = ImGui::GetWindowDrawList();
 			ImVec2 dotCenter(dotPos.x + dotWidth * 0.5f, dotPos.y + dotHeight * 0.5f);
 			if (!entityHidden)
 			{
-				dotDrawList->AddCircleFilled(dotCenter, 4.5f, IM_COL32(255, 190, 60, 255));
-				dotDrawList->AddCircle(dotCenter, 4.5f, IM_COL32(120, 85, 10, 255));
+				dotDrawList->AddCircleFilled(dotCenter, 4.5f, UI::Theme::ToU32(UI::Theme::Accent));
 			}
 			else
 			{
-				dotDrawList->AddCircle(dotCenter, 4.5f, IM_COL32(110, 115, 125, 200));
+				dotDrawList->AddCircle(dotCenter, 4.5f, UI::Theme::ToU32(UI::Theme::TextFaint));
 			}
 			if (dotHovered)
 			{
@@ -530,7 +672,8 @@ namespace Waffle {
 
 			ImGui::SameLine();
 			ImGui::PushItemWidth(tagWidth);
-			if (ImGui::InputText("##Tag", buffer, sizeof(buffer)))
+			const bool tagChanged = ImGui::InputTextWithHint("##Tag", "Entity name", buffer, sizeof(buffer));
+			if (tagChanged)
 			{
 				tag = std::string(buffer);
 				if (tag.empty())
@@ -539,12 +682,30 @@ namespace Waffle {
 			ImGui::PopItemWidth();
 		}
 
-		ImGui::SameLine(contentRegionAvailable.x - 120.0f);
-		if (ImGui::Button("Add Component", ImVec2(120.0f, 0.0f)))
+		std::string sceneName = m_Context->GetName();
+		ImGui::TextDisabled("Scene: %s", sceneName.empty() ? "Untitled" : sceneName.c_str());
+		if (entity.HasComponent<RelationshipComponent>())
+		{
+			UUID parentID = entity.GetComponent<RelationshipComponent>().Parent;
+			Entity parent = parentID == 0 ? Entity{} : m_Context->GetEntityByUUID(parentID);
+			if (parent && parent.HasComponent<TagComponent>())
+				ImGui::TextDisabled("Parent: %s", parent.GetComponent<TagComponent>().Tag.c_str());
+		}
+		ImGui::Spacing();
+		if (UI::GhostButton("+ Add Component", ImVec2(-1.0f, 0.0f)))
+		{
+			m_ComponentSearch[0] = '\0';
 			ImGui::OpenPopup("AddComponent");
+		}
 
 		if (ImGui::BeginPopup("AddComponent"))
 		{
+			if (ImGui::IsWindowAppearing())
+				ImGui::SetKeyboardFocusHere();
+			ImGui::SetNextItemWidth(250.0f);
+			ImGui::InputTextWithHint("##ComponentSearch", "Find a component...", m_ComponentSearch, sizeof(m_ComponentSearch));
+			ImGui::Separator();
+			m_AvailableComponentCount = 0;
 			DisplayAddComponentEntry<CameraComponent>("Camera");
 			DisplayAddComponentEntry<ScriptComponent>("Script");
 			DisplayAddComponentEntry<LifetimeComponent>("Lifetime");
@@ -555,16 +716,19 @@ namespace Waffle {
 			DisplayAddComponentEntry<CircleCollider2DComponent>("Circle Collider (2D)");
 			DisplayAddComponentEntry<PolygonCollider2DComponent>("Polygon Collider (2D)");
 			DisplayAddComponentEntry<AnimatorComponent>("Animator (2D)");
-		ImGui::Separator();
-		DisplayAddComponentEntry<UICanvasComponent>("UI Canvas");
-		DisplayAddComponentEntry<RectTransformComponent>("UI Rect Transform");
-		DisplayAddComponentEntry<UIImageComponent>("UI Image");
-		DisplayAddComponentEntry<UITextComponent>("UI Text");
-		DisplayAddComponentEntry<UIButtonComponent>("UI Button");
-		DisplayAddComponentEntry<UIProgressBarComponent>("UI Progress Bar");
-		ImGui::Separator();
-		DisplayAddComponentEntry<TilemapComponent>("Tilemap");
-		DisplayAddComponentEntry<TilemapColliderComponent>("Tilemap Collider");
+			DisplayAddComponentEntry<ParticleSystemComponent>("Particle System");
+			ImGui::Separator();
+			DisplayAddComponentEntry<UICanvasComponent>("UI Canvas");
+			DisplayAddComponentEntry<RectTransformComponent>("UI Rect Transform");
+			DisplayAddComponentEntry<UIImageComponent>("UI Image");
+			DisplayAddComponentEntry<UITextComponent>("UI Text");
+			DisplayAddComponentEntry<UIButtonComponent>("UI Button");
+			DisplayAddComponentEntry<UIProgressBarComponent>("UI Progress Bar");
+			ImGui::Separator();
+			DisplayAddComponentEntry<TilemapComponent>("Tilemap");
+			DisplayAddComponentEntry<TilemapColliderComponent>("Tilemap Collider");
+			if (m_AvailableComponentCount == 0)
+				ImGui::TextDisabled("No available components match.");
 
 			ImGui::EndPopup();
 		}
@@ -657,7 +821,7 @@ namespace Waffle {
 			{
 				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
 				{
-					const wchar_t* path = (const wchar_t*)payload->Data;
+					const PathChar* path = (const PathChar*)payload->Data;
 					std::filesystem::path texturePath = std::filesystem::path(g_AssetPath) / path;
 					component.BackgroundImagePath = GetNormalizedAssetPath(texturePath.string());
 					component.BackgroundImage = Texture2D::Create(texturePath.string(), component.BackgroundFilterMode);
@@ -809,7 +973,7 @@ namespace Waffle {
 					{
 						if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
 						{
-							const wchar_t* pathStr = (const wchar_t*)payload->Data;
+							const PathChar* pathStr = (const PathChar*)payload->Data;
 							std::filesystem::path path(pathStr); // relative to the asset root
 							if (path.extension() == ".cs")
 							{
@@ -942,7 +1106,7 @@ namespace Waffle {
 						case ScriptFieldType::String:
 						{
 							char buf[256] = {};
-							strncpy_s(buf, field.StringVal.c_str(), sizeof(buf) - 1);
+							std::snprintf(buf, sizeof(buf), "%s", field.StringVal.c_str());
 							if (ImGui::InputText("##v", buf, sizeof(buf)))
 							{
 								field.StringVal = buf;
@@ -999,7 +1163,7 @@ namespace Waffle {
 			{
 				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
 				{
-					const wchar_t* path = (const wchar_t*)payload->Data;
+					const PathChar* path = (const PathChar*)payload->Data;
 					std::filesystem::path texturePath = std::filesystem::path(g_AssetPath) / path;
 					std::string dropExt = texturePath.extension().string();
 					for (auto& c : dropExt) c = (char)tolower(c);
@@ -1154,7 +1318,7 @@ namespace Waffle {
 			{
 				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
 				{
-					const wchar_t* path = (const wchar_t*)payload->Data;
+					const PathChar* path = (const PathChar*)payload->Data;
 					std::filesystem::path texturePath = std::filesystem::path(g_AssetPath) / path;
 					component.Texture = Texture2D::Create(texturePath.string(), component.FilterMode);
 					component.TexturePath = GetNormalizedAssetPath(texturePath.string());
@@ -1236,7 +1400,7 @@ namespace Waffle {
 				{
 					if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
 					{
-						const wchar_t* wpath = (const wchar_t*)payload->Data;
+						const PathChar* wpath = (const PathChar*)payload->Data;
 						std::filesystem::path p = std::filesystem::path(g_AssetPath) / wpath;
 						texture = Texture2D::Create(p.string(), TextureFilter::Linear);
 						path = GetNormalizedAssetPath(p.string());
@@ -1304,7 +1468,7 @@ namespace Waffle {
 			{
 				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
 				{
-					const wchar_t* path = (const wchar_t*)payload->Data;
+					const PathChar* path = (const PathChar*)payload->Data;
 					std::filesystem::path texturePath = std::filesystem::path(g_AssetPath) / path;
 					component.TilesetTexture = Texture2D::Create(texturePath.string(), component.FilterMode);
 					component.TexturePath = GetNormalizedAssetPath(texturePath.string());
@@ -1540,7 +1704,7 @@ namespace Waffle {
 					{
 						if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
 						{
-							const wchar_t* pathStr = (const wchar_t*)payload->Data;
+							const PathChar* pathStr = (const PathChar*)payload->Data;
 							std::filesystem::path path = std::filesystem::path(g_AssetPath) / pathStr;
 							std::string ext = path.extension().string();
 							for (auto& c : ext) c = (char)tolower(c);
@@ -1571,12 +1735,20 @@ namespace Waffle {
 				}
 			}
 		});
+		ImGui::PopID();
 	}
 
 	template<typename T>
 	void SceneHierarchyPanel::DisplayAddComponentEntry(const std::string& entryName) {
+		std::string name = entryName;
+		std::string query = m_ComponentSearch;
+		std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+		std::transform(query.begin(), query.end(), query.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+		if (!query.empty() && name.find(query) == std::string::npos)
+			return;
 		if (std::is_same_v<T, ScriptComponent>)
 		{
+			++m_AvailableComponentCount;
 			if (ImGui::MenuItem(entryName.c_str()))
 			{
 				UndoManager::CaptureBefore(m_SelectionContext);
@@ -1591,6 +1763,7 @@ namespace Waffle {
 		}
 		else if (!m_SelectionContext.HasComponent<T>())
 		{
+			++m_AvailableComponentCount;
 			if (ImGui::MenuItem(entryName.c_str()))
 			{
 				UndoManager::CaptureBefore(m_SelectionContext);

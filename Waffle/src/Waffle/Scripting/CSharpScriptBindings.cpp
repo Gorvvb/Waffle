@@ -7,6 +7,7 @@
 #include "Waffle/Core/Input.h"
 #include "Waffle/Core/KeyCodes.h"
 #include "Waffle/Core/MouseCodes.h"
+#include "Waffle/Utils/PlatformUtils.h"
 #include "Waffle/Scene/Components.h"
 #include "Waffle/Scene/Entity.h"
 #include "Waffle/Scene/SceneSerializer.h"
@@ -1188,9 +1189,10 @@ namespace Waffle {
 			if (!backendUtf8)
 				return;
 			// Persists next to the exe; the player picks it up on its next launch.
-			char exeBuffer[MAX_PATH] = {};
-			GetModuleFileNameA(NULL, exeBuffer, MAX_PATH);
-			std::filesystem::path sidecar = std::filesystem::path(exeBuffer).parent_path() / "waffle_backend.txt";
+			std::filesystem::path exeDir = PlatformUtils::GetExecutablePath().parent_path();
+			if (exeDir.empty())
+				return;
+			std::filesystem::path sidecar = exeDir / "waffle_backend.txt";
 			std::ofstream out(sidecar, std::ios::trunc);
 			if (out)
 				out << backendUtf8;

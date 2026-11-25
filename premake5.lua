@@ -19,17 +19,21 @@ workspace "Waffle"
 
 	multiprocessorcompile "On"
 
-	disablewarnings
-	{
-		"4996",
-		"4005"
-	}
+	-- MSVC warning numbers; other toolchains don't know them.
+	filter "system:windows"
+		disablewarnings
+		{
+			"4996",
+			"4005"
+		}
+	filter {}
 
 outputdir = "%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}"
 
 group "Dependencies"
 	include "vendor/premake"
 	include "Waffle/vendor/Box2D"
+	include "Waffle/vendor/JoltPhysics"
 	include "Waffle/vendor/GLFW"
 	include "Waffle/vendor/GLAD"
 	include "Waffle/vendor/imgui"

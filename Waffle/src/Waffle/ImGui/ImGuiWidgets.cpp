@@ -1,8 +1,12 @@
 #include "wfpch.h"
 #include "ImGuiWidgets.h"
 
+#include "Waffle/Utils/PlatformUtils.h"
+
 #include <imgui.h>
 #include <imgui_internal.h>
+
+#include <cstdio>
 
 namespace Waffle::UI {
 
@@ -179,7 +183,7 @@ namespace Waffle::UI {
 
 		char buffer[256];
 		memset(buffer, 0, sizeof(buffer));
-		strncpy_s(buffer, searchString.c_str(), sizeof(buffer));
+		std::snprintf(buffer, sizeof(buffer), "%s", searchString.c_str());
 
 		if (ImGui::InputTextWithHint("##Search", hint, buffer, sizeof(buffer)))
 		{
@@ -234,7 +238,7 @@ namespace Waffle::UI {
 
 		char buffer[256];
 		memset(buffer, 0, sizeof(buffer));
-		strncpy_s(buffer, value.c_str(), sizeof(buffer));
+		std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
 		bool changed = false;
 		if (ImGui::InputText("##st", buffer, sizeof(buffer)))
 		{
@@ -301,7 +305,7 @@ namespace Waffle::UI {
 		{
 			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
 			{
-				const wchar_t* itemPath = (const wchar_t*)payload->Data;
+				const PathChar* itemPath = (const PathChar*)payload->Data;
 				std::filesystem::path p(itemPath);
 				outNewPath = p.string();
 				changed = true;

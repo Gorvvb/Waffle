@@ -2,6 +2,10 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "Waffle/Renderer/Texture.h"
 #include "Waffle/Renderer/SubTexture2D.h"
@@ -15,18 +19,32 @@ namespace Waffle {
 	class ContentBrowserPanel
 	{
 	private:
-	// Cached directory listing: iterating + stat-ing every frame was wasted I/O.
-	// Refreshed on directory change and at most every 500 ms.
-	struct BrowserEntry
-	{
-		std::filesystem::directory_entry Entry;
-		std::filesystem::path Path;
-		bool IsDirectory = false;
-	};
-	std::vector<BrowserEntry> m_BrowserEntries;
-	std::filesystem::path m_BrowserEntriesDir;
-	std::chrono::steady_clock::time_point m_BrowserEntriesRefreshed{};
+		// Cached, sorted listing; filesystem work runs at most twice a second.
+		struct BrowserEntry
+		{
+			std::filesystem::path Path;
+			std::string Name;
+			std::string SearchName;
+			std::string Extension;
+			bool IsDirectory = false;
+		};
+		std::vector<BrowserEntry> m_BrowserEntries;
+		std::filesystem::path m_BrowserEntriesDir;
+		std::chrono::steady_clock::time_point m_BrowserEntriesRefreshed{};
 		std::filesystem::path m_CurrentDirectory;
+		std::vector<std::filesystem::path> m_DirectoryHistory;
+		size_t m_HistoryIndex = 0;
+		char m_SearchBuffer[256] = "";
+		int m_TypeFilter = 0;
+		float m_ThumbnailSize = 72.0f;
+		bool m_FocusSearch = false;
+		std::string m_BrowserError;
+		std::string m_OperationError;
+		std::string m_ModalError;
+
+		bool NavigateTo(const std::filesystem::path& path, bool addToHistory = true);
+		void RefreshEntries();
+		void SaveEntityAsPrefab(UUID entityID, const std::filesystem::path& directory);
 		// Ref, not a raw pointer: the panel outlives scene swaps - never deref a destroyed scene through a stale context.
 		Ref<Scene> m_SceneContext;
 

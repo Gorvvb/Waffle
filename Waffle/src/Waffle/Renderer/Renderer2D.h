@@ -83,5 +83,6 @@ namespace Waffle {
 		static void InitShaders();
 		static void StartBatch();
 		static void NextBatch();
+		static float FindOrAddTextureSlot(const Ref<Texture2D>& texture);
 	};
 }

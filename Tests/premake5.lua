@@ -2,7 +2,6 @@ project "WaffleTests"
 	language "C++"
 	cppdialect "C++20"
 	staticruntime "off"
-	buildoptions { "/utf-8", "/Zc:preprocessor" }
 	kind "ConsoleApp"
 
 	targetdir ("%{wks.location}/bin/" .. outputdir .. "/%{prj.name}")
@@ -39,6 +38,10 @@ project "WaffleTests"
 		"Waffle"
 	}
 
+	filter "system:windows"
+		buildoptions { "/utf-8", "/Zc:preprocessor" }
+		systemversion "latest"
+
 	-- shaderc_shared.dll must sit next to the exe (Waffle.lib pulls the shaderc imports).
 	local shadercDll = os.getenv("VULKAN_SDK")
 	shadercDll = shadercDll and (shadercDll .. "/Bin/shaderc_shared.dll") or nil
@@ -49,16 +52,26 @@ project "WaffleTests"
 		}
 	end
 
-	filter "system:windows"
-		systemversion "latest"
+	filter "system:linux"
+		pic "on"
+		libdirs { "%{Librarydir.VulkanSDK}" }
+		linkoptions { "-Wl,-rpath,'$$ORIGIN'" }
+
+	filter {}
 
 	filter "configurations:Debug"
 		defines "WF_DEBUG"
 		runtime "Debug"
 		symbols "on"
+
+	filter { "system:windows", "configurations:Debug" }
 		linkoptions { "/IGNORE:4099" }
 
 	filter "configurations:Release or Dist"
 		runtime "Release"
 		optimize "on"
+
+	filter { "system:windows", "configurations:Release or Dist" }
 		linkoptions { "/IGNORE:4099" }
+
+	filter {}

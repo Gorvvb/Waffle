@@ -26,8 +26,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 OUT = REPO / "bin" / "DotnetRuntime"
 
-CONTRACT_SOURCES_DIR = REPO / "Scripting" / "src"
-TEST_SOURCES_DIR = REPO / "Scripting" / "TestScripts"
+CONTRACT_SOURCES_DIR = REPO / "ScriptingPipeline" / "src"
+TEST_SOURCES_DIR = REPO / "ScriptingPipeline" / "TestScripts"
 
 def die(message: str) -> None:
     print(f"BuildScripting: ERROR: {message}", file=sys.stderr)

@@ -2,9 +2,12 @@
 
 #include "Waffle/Core/Log.h"
 
-#include <crtdbg.h>
 #include <csignal>
 #include <cstdlib>
+
+#ifdef _WIN32
+#include <crtdbg.h>
+#endif
 
 int main()
 {
@@ -14,9 +17,11 @@ int main()
 	// Engine asserts are logged (debugbreak is a no-op in this project) - route CRT asserts
 	// and aborts to the handler too, so a failing test prints instead of popping a dialog.
 	signal(SIGABRT, [](int) { std::printf("    ABORT: test aborted (CRT assert or terminate)\n"); _exit(101); });
+#ifdef _WIN32
 	_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_DEBUG);
 	_CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_DEBUG);
 	_CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_DEBUG);
+#endif
 
 	Waffle::Log::Init();
 

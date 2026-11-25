@@ -6,12 +6,18 @@
 #include <unordered_set>
 #include <string>
 
+#ifdef WF_PLATFORM_WINDOWS
 #include <windows.h>
 #include <dbghelp.h>
 #pragma comment(lib, "dbghelp.lib")
+#elif defined(WF_PLATFORM_LINUX)
+#include <execinfo.h>
+#include <cstdlib>
+#endif
 
 namespace Waffle {
 
+#ifdef WF_PLATFORM_WINDOWS
 	static void PrintStackBackTrace()
 	{
 		void* stack[32];
@@ -44,6 +50,31 @@ namespace Waffle {
 		WF_CORE_ERROR("----------------------------------------");
 		free(symbol);
 	}
+#elif defined(WF_PLATFORM_LINUX)
+	static void PrintStackBackTrace()
+	{
+		void* stack[32];
+		int frames = backtrace(stack, 32);
+		char** symbols = backtrace_symbols(stack, frames);
+		if (!symbols) return;
+
+		WF_CORE_ERROR("----- OpenGL Error Callstack Trace -----");
+		for (int i = 0; i < frames; i++)
+		{
+			// Symbol names only resolve with -rdynamic; addresses always print.
+			std::string name = symbols[i];
+			if (name.find("OpenGLMessageCallback") == std::string::npos &&
+				name.find("glDebug") == std::string::npos)
+			{
+				WF_CORE_ERROR("  frame #{0}: {1}", i, name);
+			}
+		}
+		WF_CORE_ERROR("----------------------------------------");
+		free(symbols);
+	}
+#else
+	static void PrintStackBackTrace() {}
+#endif
 
 	void OpenGLMessageCallback(
 		unsigned source,

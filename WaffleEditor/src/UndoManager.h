@@ -2,6 +2,7 @@
 
 #include <string>
 #include <vector>
+#include <cstdint>
 
 namespace Waffle {
 
@@ -33,7 +34,7 @@ public:
 	static void NotifyCreatedTree(Entity root);
 
 	// Editor sets this per frame; while disabled (play mode) nothing is recorded.
-	static void SetEnabled(bool enabled) { s_Enabled = enabled; }
+	static void SetEnabled(bool enabled) { s_Enabled = enabled; if (!enabled) s_StagedValid = false; }
 
 	static void Undo(Scene* scene);
 	static void Redo(Scene* scene);

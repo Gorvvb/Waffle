@@ -1,9 +1,12 @@
 import os
+import platform
 import subprocess
 from pathlib import Path
 import Utils
 
 from pathlib import Path
+
+IS_WINDOWS = platform.system() == "Windows"
 
 class VulkanConfiguration:
     vulkanDirectory = "./Waffle/vendor/VulkanSDK"
@@ -20,6 +23,16 @@ class VulkanConfiguration:
 
     @classmethod
     def CheckVulkanSDK(cls):
+        if not IS_WINDOWS:
+            # Linux: the SDK tarball or distro packages both work; nothing to auto-install.
+            vulkanSDK = os.environ.get("VULKAN_SDK") or "/usr"
+            if Path(vulkanSDK, "include/vulkan/vulkan.h").exists() or Path(vulkanSDK, "include/shaderc/shaderc.h").exists():
+                print(f"\nLocated Vulkan headers at {vulkanSDK}")
+                return True
+            print("\nVulkan development files not found. Install the Vulkan SDK (with VULKAN_SDK set)")
+            print("or the distro packages: libvulkan-dev libshaderc-dev libspirv-cross-dev")
+            return False
+
         vulkanSDK = os.environ.get("VULKAN_SDK")
         if vulkanSDK is None or not Path(vulkanSDK).exists():
             print("\nYou don't have the Vulkan SDK installed!")

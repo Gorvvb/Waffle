@@ -6,6 +6,7 @@
 #include "Waffle/Renderer/Renderer.h"
 #include "Waffle/Renderer/RendererAPI.h"
 #include "Waffle/Scripting/CSharpScriptEngine.h"
+#include "Waffle/Utils/PlatformUtils.h"
 
 #if defined(WF_PLATFORM_WINDOWS)
 	#include <windows.h>
@@ -411,28 +412,34 @@ static std::filesystem::path FindRuntimeExecutable()
 {
 	std::vector<std::filesystem::path> candidates;
 
-#if defined(WF_PLATFORM_WINDOWS)
-	char buffer[MAX_PATH];
-	GetModuleFileNameA(NULL, buffer, MAX_PATH);
-	std::filesystem::path exeDir = std::filesystem::path(buffer).parent_path();
-#else
-	std::filesystem::path exeDir = std::filesystem::current_path();
+	std::filesystem::path exeDir = Waffle::PlatformUtils::GetExecutablePath().parent_path();
+	if (exeDir.empty())
+		exeDir = std::filesystem::current_path();
+
+	// Output layout is bin/<Config>-<system>-x86_64/<Project>/<exe>.
+	std::string buildDirTag = "linux";
+	std::string runtimeExeName = "WafflePlayer";
+#ifdef WF_PLATFORM_WINDOWS
+	buildDirTag = "windows";
+	runtimeExeName = "WafflePlayer.exe";
 #endif
+	auto buildDir = [&](const char* config) { return "../../bin/" + std::string(config) + "-" + buildDirTag + "-x86_64/WafflePlayer/" + runtimeExeName; };
+	auto cwdBuildDir = [&](const char* config) { return "bin/" + std::string(config) + "-" + buildDirTag + "-x86_64/WafflePlayer/" + runtimeExeName; };
 
 	// Order matters: Dist/Release before Debug so exports never ship the Debug runtime; the "../WafflePlayer" sibling only fits deployed layouts.
 	candidates = {
-		exeDir / "../../bin/Dist-windows-x86_64/WafflePlayer/WafflePlayer.exe",
-		exeDir / "../../bin/Release-windows-x86_64/WafflePlayer/WafflePlayer.exe",
-		exeDir / "../../bin/Debug-windows-x86_64/WafflePlayer/WafflePlayer.exe",
-		exeDir / "WafflePlayer.exe",
-		exeDir / "../WafflePlayer/WafflePlayer.exe",
-		"bin/Dist-windows-x86_64/WafflePlayer/WafflePlayer.exe",
-		"bin/Release-windows-x86_64/WafflePlayer/WafflePlayer.exe",
-		"bin/Debug-windows-x86_64/WafflePlayer/WafflePlayer.exe",
-		"../bin/Dist-windows-x86_64/WafflePlayer/WafflePlayer.exe",
-		"../bin/Release-windows-x86_64/WafflePlayer/WafflePlayer.exe",
-		"../bin/Debug-windows-x86_64/WafflePlayer/WafflePlayer.exe",
-		"WafflePlayer.exe"
+		exeDir / buildDir("Dist"),
+		exeDir / buildDir("Release"),
+		exeDir / buildDir("Debug"),
+		exeDir / runtimeExeName,
+		exeDir / ("../WafflePlayer/" + runtimeExeName),
+		cwdBuildDir("Dist"),
+		cwdBuildDir("Release"),
+		cwdBuildDir("Debug"),
+		"../bin/Dist-" + buildDirTag + "-x86_64/WafflePlayer/" + runtimeExeName,
+		"../bin/Release-" + buildDirTag + "-x86_64/WafflePlayer/" + runtimeExeName,
+		"../bin/Debug-" + buildDirTag + "-x86_64/WafflePlayer/" + runtimeExeName,
+		runtimeExeName
 	};
 
 	for (const auto& path : candidates)
@@ -445,7 +452,7 @@ static std::filesystem::path FindRuntimeExecutable()
 
 			// Debug runtime = console window + validation spam in the player's face - warn loudly.
 			std::string chosenStr = chosen.string();
-			if (chosenStr.find("Debug-windows") != std::string::npos)
+			if (chosenStr.find("Debug-") != std::string::npos)
 				WF_CORE_WARN("ProjectExporter: shipping the DEBUG runtime - "
 					"build the Dist configuration for a clean export ({0})", chosenStr);
 
@@ -475,7 +482,7 @@ static std::filesystem::path FindRuntimeExecutable()
 			{
 				if (ec)
 					break;
-				if (it->is_regular_file(ec) && it->path().filename() == "WafflePlayer.exe")
+				if (it->is_regular_file(ec) && it->path().filename() == runtimeExeName)
 					return it->path();
 				if (it->is_directory(ec) && isPruned(it->path()))
 					it.disable_recursion_pending();
@@ -489,13 +496,6 @@ static std::filesystem::path FindRuntimeExecutable()
 
 	return "";
 }
-
-	static std::string GetModuleFileNameA_()
-	{
-		char buffer[MAX_PATH] = {};
-		GetModuleFileNameA(nullptr, buffer, MAX_PATH);
-		return buffer;
-	}
 
 	bool ProjectExporter::ExportProject(const ExportOptions& options, std::string& outErrorMessage)
 	{
@@ -533,8 +533,14 @@ static std::filesystem::path FindRuntimeExecutable()
 			return false;
 		}
 
-		// 2. Copy WafflePlayer.exe -> Exports/[AppName].exe
-		std::filesystem::path targetExePath = exportsDir / (appName + ".exe");
+		// 2. Copy the player template -> Exports/[AppName][.exe]
+		const char* exeSuffix =
+#ifdef WF_PLATFORM_WINDOWS
+			".exe";
+#else
+			"";
+#endif
+		std::filesystem::path targetExePath = exportsDir / (appName + exeSuffix);
 		std::filesystem::copy_file(runtimeExe, targetExePath,
 			std::filesystem::copy_options::overwrite_existing, ec);
 		if (ec)
@@ -543,35 +549,45 @@ static std::filesystem::path FindRuntimeExecutable()
 			return false;
 		}
 
-		// 2b. Ship runtime DLLs the exe links against; shaderc_shared.dll resolves via the Vulkan SDK, which players lack.
+		// 2b. Ship the runtime libraries the exe links against; shaderc resolves via the Vulkan SDK, which players lack.
 		{
-			const char* requiredDlls[] = { "shaderc_shared.dll" };
+			// Windows loads shaderc_shared.dll; Linux libshaderc_shared.so (SDK lib dir, no Bin level).
+			const char* requiredLibs[] =
+#ifdef WF_PLATFORM_WINDOWS
+				{ "shaderc_shared.dll" };
+#else
+				{ "libshaderc_shared.so" };
+#endif
 			std::filesystem::path sdkBin;
 			if (const char* sdk = getenv("VULKAN_SDK"))
-				sdkBin = std::filesystem::path(sdk) / "Bin";
-
-			// The editor's own directory often carries the DLL (it links the same shaderc).
-			char editorModuleBuffer[MAX_PATH];
-			GetModuleFileNameA(nullptr, editorModuleBuffer, MAX_PATH);
-			std::filesystem::path editorDir = std::filesystem::path(editorModuleBuffer).parent_path();
-
-			for (const char* dll : requiredDlls)
 			{
-				std::vector<std::filesystem::path> dllCandidates = {
-					runtimeExe.parent_path() / dll,
-					editorDir / dll,
-					sdkBin / dll
+#ifndef WF_PLATFORM_WINDOWS
+				sdkBin = std::filesystem::path(sdk) / "lib";
+#else
+				sdkBin = std::filesystem::path(sdk) / "Bin";
+#endif
+			}
+
+			// The editor's own directory often carries the library (it links the same shaderc).
+			std::filesystem::path editorDir = Waffle::PlatformUtils::GetExecutablePath().parent_path();
+
+			for (const char* lib : requiredLibs)
+			{
+				std::vector<std::filesystem::path> libCandidates = {
+					runtimeExe.parent_path() / lib,
+					editorDir / lib,
+					sdkBin / lib
 				};
 				bool shipped = false;
-				for (const auto& dllPath : dllCandidates)
+				for (const auto& libPath : libCandidates)
 				{
-					if (std::filesystem::exists(dllPath, ec))
+					if (std::filesystem::exists(libPath, ec))
 					{
-						std::filesystem::copy_file(dllPath, exportsDir / dll,
+						std::filesystem::copy_file(libPath, exportsDir / lib,
 							std::filesystem::copy_options::overwrite_existing, ec);
 						if (ec)
 						{
-							outErrorMessage = std::string("Failed to copy runtime DLL ") + dll + ": " + ec.message();
+							outErrorMessage = std::string("Failed to copy runtime library ") + lib + ": " + ec.message();
 							return false;
 						}
 						shipped = true;
@@ -579,12 +595,12 @@ static std::filesystem::path FindRuntimeExecutable()
 					}
 				}
 
-				// A missing DLL must fail the export LOUDLY: the packaged game wouldn't start without the Vulkan SDK.
+				// A missing library must fail the export LOUDLY: the packaged game wouldn't start without the Vulkan SDK.
 				if (!shipped)
 				{
-					outErrorMessage = std::string("Could not find ") + dll +
+					outErrorMessage = std::string("Could not find ") + lib +
 						" to ship with the game. Build the WafflePlayer project "
-						"(the DLL is copied next to its exe), make sure the VULKAN_SDK "
+						"(the library is copied next to its exe), make sure the VULKAN_SDK "
 						"environment variable is set, and export again.";
 					return false;
 				}
@@ -608,13 +624,9 @@ static std::filesystem::path FindRuntimeExecutable()
 			}
 		}
 
-#if defined(WF_PLATFORM_WINDOWS)
-		char modBuffer[MAX_PATH];
-		GetModuleFileNameA(NULL, modBuffer, MAX_PATH);
-		std::filesystem::path exeDir = std::filesystem::path(modBuffer).parent_path();
-#else
-		std::filesystem::path exeDir = std::filesystem::current_path();
-#endif
+		std::filesystem::path exeDir = Waffle::PlatformUtils::GetExecutablePath().parent_path();
+		if (exeDir.empty())
+			exeDir = std::filesystem::current_path();
 
 		std::vector<std::filesystem::path> engineAssetCandidates = {
 			exeDir / "Assets",
@@ -722,8 +734,14 @@ static std::filesystem::path FindRuntimeExecutable()
 		{
 			// Locate the dev dotnet root the same way the engine host does.
 			std::filesystem::path dotnetRoot;
+#ifdef WF_PLATFORM_WINDOWS
 			if (const char* pf = std::getenv("ProgramFiles"); pf && *pf)
 				dotnetRoot = std::filesystem::path(pf) / "dotnet";
+#else
+			if (const char* home = std::getenv("HOME"); home && *home)
+				dotnetRoot = std::filesystem::path(home) / ".dotnet";
+			dotnetRoot = "/usr/share/dotnet";
+#endif
 			if (const char* env = std::getenv("DOTNET_ROOT"); env && *env)
 				dotnetRoot = env;
 
@@ -787,7 +805,7 @@ static std::filesystem::path FindRuntimeExecutable()
 			}
 
 			// DotnetRuntime contract folder: next to the editor exe (packaged), then the repo bin/DotnetRuntime.
-			std::filesystem::path editorExe = std::filesystem::path(GetModuleFileNameA_()).parent_path();
+			std::filesystem::path editorExe = Waffle::PlatformUtils::GetExecutablePath().parent_path();
 			std::vector<std::filesystem::path> candidates = {
 				editorExe / "DotnetRuntime",
 				editorExe / ".." / ".." / "DotnetRuntime",

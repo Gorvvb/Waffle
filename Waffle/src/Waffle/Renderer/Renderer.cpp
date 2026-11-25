@@ -9,6 +9,9 @@ namespace Waffle {
 
 	void Renderer::Init()
 	{
+		// The backend API object must exist before anything queries it (Renderer2D::InitShaders calls GetMaxTextureSlots, first BeginScene records).
+		RenderCommand::Init();
+
 		// The command buffer must exist before anything records (Renderer2D pipelines, first BeginScene).
 		s_CommandBuffer = CommandBuffer::Create();
 

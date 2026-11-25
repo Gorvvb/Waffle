@@ -12,7 +12,9 @@
 #include "VulkanUtils.h"
 
 #include <GLFW/glfw3.h>
+#ifdef WF_PLATFORM_WINDOWS
 #include <windows.h>
+#endif
 #include <set>
 #include <algorithm>
 
@@ -22,10 +24,14 @@ namespace Waffle {
 	static void FailGracefully(const char* title, const char* message)
 	{
 		WF_CORE_CRITICAL("{0}: {1}", title, message);
+	#if defined(WF_PLATFORM_WINDOWS)
 		#ifndef WF_DEBUG
 			MessageBoxA(nullptr, message, title, MB_OK | MB_ICONERROR);
 		#endif
 		::ExitProcess(1);
+	#else
+		std::_Exit(1);
+	#endif
 	}
 
 	// Static instance

@@ -159,4 +159,31 @@ namespace Waffle {
 			ShellExecuteA(NULL, "open", "notepad.exe", quoted.c_str(), NULL, SW_SHOW);
 		}
 	}
+
+	std::filesystem::path PlatformUtils::GetExecutablePath()
+	{
+		wchar_t path[MAX_PATH] = {};
+		if (GetModuleFileNameW(nullptr, path, MAX_PATH) == 0)
+			return {};
+		return std::filesystem::path(path);
+	}
+
+	void PlatformUtils::RevealInFileManager(const std::filesystem::path& target)
+	{
+		std::string arg = "/select,\"" + std::filesystem::absolute(target).string() + "\"";
+		ShellExecuteA(NULL, "open", "explorer.exe", arg.c_str(), NULL, SW_SHOW);
+	}
+
+	bool PlatformUtils::LaunchProcess(const std::filesystem::path& executable, const std::string& args,
+		const std::filesystem::path& workingDir)
+	{
+		std::string exeStr = std::filesystem::absolute(executable).string();
+		std::string workStr = workingDir.empty()
+			? std::filesystem::absolute(executable).parent_path().string()
+			: workingDir.string();
+
+		HINSTANCE res = ShellExecuteA(NULL, "open", exeStr.c_str(), args.c_str(),
+			workStr.empty() ? NULL : workStr.c_str(), SW_SHOW);
+		return (INT_PTR)res > 32;
+	}
 }

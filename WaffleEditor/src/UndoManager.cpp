@@ -43,7 +43,7 @@ namespace Waffle {
 
 	void UndoManager::CommitSnapshot(const std::string& afterYaml)
 	{
-		if (!s_StagedValid)
+		if (!s_StagedValid || !s_Enabled)
 			return;
 		s_StagedValid = false;
 		if (s_Staged.Before == afterYaml)
@@ -58,7 +58,7 @@ namespace Waffle {
 
 	void UndoManager::NotifyEntityCreated(Entity entity)
 	{
-		if (!entity)
+		if (!entity || !s_Enabled)
 			return;
 		CaptureBefore(entity);
 		s_Staged.Before.clear(); // created: did not exist before

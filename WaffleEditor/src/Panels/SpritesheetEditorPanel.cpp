@@ -148,7 +148,7 @@ namespace Waffle {
         if (const ImGuiPayload* payload =
             ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
         {
-            const wchar_t* pathStr = (const wchar_t*)payload->Data;
+            const PathChar* pathStr = (const PathChar*)payload->Data;
             std::filesystem::path path =
                 std::filesystem::path(g_AssetPath) / pathStr;
             std::string ext = path.extension().string();
@@ -860,7 +860,7 @@ namespace Waffle {
             UI::SectionLabel("REGION PROPERTIES");
 
             char nameBuf[64];
-            strncpy_s(nameBuf, sizeof(nameBuf), reg.Name.c_str(), _TRUNCATE);
+            std::snprintf(nameBuf, sizeof(nameBuf), "%s", reg.Name.c_str());
             if (ImGui::InputText("Name##reg", nameBuf, sizeof(nameBuf)))
                 reg.Name = nameBuf;
 
@@ -961,7 +961,7 @@ namespace Waffle {
             UI::SectionLabel("GROUP PROPERTIES");
 
             char groupNameBuf[64];
-            strncpy_s(groupNameBuf, sizeof(groupNameBuf), group.Name.c_str(), _TRUNCATE);
+            std::snprintf(groupNameBuf, sizeof(groupNameBuf), "%s", group.Name.c_str());
             if (ImGui::InputText("Name##group", groupNameBuf, sizeof(groupNameBuf)))
                 group.Name = groupNameBuf;
 

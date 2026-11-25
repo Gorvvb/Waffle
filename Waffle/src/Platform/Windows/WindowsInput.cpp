@@ -64,7 +64,8 @@ namespace Waffle {
 		if (!window) return;
 
 		// Snapshot key/mouse level state for edge queries - "Released" used to be just "!down", true every frame.
-		s_KeyDownPrev = s_KeyDownCurr;
+		// Swap-and-clear: a copy would walk (and re-allocate) the whole map every frame.
+		std::swap(s_KeyDownPrev, s_KeyDownCurr);
 		s_KeyDownCurr.clear();
 		for (int key = GLFW_KEY_SPACE; key <= GLFW_KEY_LAST; ++key)
 		{
@@ -73,7 +74,7 @@ namespace Waffle {
 				s_KeyDownCurr[key] = true;
 		}
 
-		s_MouseDownPrev = s_MouseDownCurr;
+		std::swap(s_MouseDownPrev, s_MouseDownCurr);
 		s_MouseDownCurr.clear();
 		for (int button = 0; button <= GLFW_MOUSE_BUTTON_LAST; ++button)
 		{

@@ -24,3 +24,6 @@
 [submodule "Waffle/vendor/miniaudio"]
 	path = Waffle/vendor/miniaudio
 	url = https://github.com/Gorvvb/miniaudio.git
+[submodule "Waffle/vendor/JoltPhysics"]
+	path = Waffle/vendor/JoltPhysics
+	url = https://github.com/Gorvvb/JoltPhysics.git

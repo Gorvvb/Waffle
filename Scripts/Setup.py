@@ -23,6 +23,9 @@ if (premakeInstalled):
     if platform.system() == "Windows":
         print("\nRunning premake...")
         subprocess.call([os.path.abspath("./scripts/Win-GenProjects.bat"), "nopause"])
+    elif platform.system() == "Linux":
+        print("\nRunning premake...")
+        subprocess.call([os.path.abspath("./Scripts/Linux-GenProjects.sh")])
 
     print("\nSetup completed!")
 else:

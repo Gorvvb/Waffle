@@ -348,7 +348,7 @@ namespace Waffle {
 						if (secondPipe != std::string::npos)
 						{
 							float pvx = -1.0f, pvy = -1.0f;
-							if (sscanf_s(rectStr.substr(secondPipe + 1).c_str(), "%f,%f", &pvx, &pvy) == 2 &&
+							if (sscanf(rectStr.substr(secondPipe + 1).c_str(), "%f,%f", &pvx, &pvy) == 2 &&
 								pvx >= 0.0f && pvx <= 1.0f && pvy >= 0.0f && pvy <= 1.0f)
 							{
 								pivotOverride = { pvx, 1.0f - pvy }; // y-down -> y-up
@@ -361,7 +361,7 @@ namespace Waffle {
 							if (tex)
 							{
 								float minX, minY, maxX, maxY;
-								if (sscanf_s(rectStr.c_str(), "%f,%f,%f,%f", &minX, &minY, &maxX, &maxY) == 4)
+								if (sscanf(rectStr.c_str(), "%f,%f,%f,%f", &minX, &minY, &maxX, &maxY) == 4)
 								{
 									// Convert pixel coords to UV (flip Y for OpenGL)
 									float w = (float)tex->GetWidth();

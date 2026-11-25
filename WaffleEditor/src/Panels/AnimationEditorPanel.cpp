@@ -231,7 +231,7 @@ namespace Waffle {
 				{
 					if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
 					{
-						const wchar_t* pathStr = (const wchar_t*)payload->Data;
+						const PathChar* pathStr = (const PathChar*)payload->Data;
 						std::filesystem::path path = std::filesystem::path(g_AssetPath) / pathStr;
 						std::string ext = path.extension().string();
 						for (auto& c : ext) c = (char)tolower(c);

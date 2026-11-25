@@ -3,12 +3,9 @@
 
 #include "Renderer.h"
 #include "Waffle/Core/VFS.h"
+#include "Waffle/Utils/PlatformUtils.h"
 #include "Platform/OpenGL/OpenGLShader.h"
 #include "Platform/Vulkan/VulkanShader.h"
-
-#ifdef WF_PLATFORM_WINDOWS
-#include <windows.h>
-#endif
 
 	namespace Waffle {
 
@@ -19,12 +16,7 @@
 			if (VFS::IsMounted() ? VFS::Exists(path) : (std::filesystem::exists(path, ec) && !ec))
 				return path;
 
-			std::filesystem::path exeDir;
-#ifdef WF_PLATFORM_WINDOWS
-			char buffer[MAX_PATH] = {};
-			if (GetModuleFileNameA(NULL, buffer, MAX_PATH) > 0)
-				exeDir = std::filesystem::path(buffer).parent_path();
-#endif
+			std::filesystem::path exeDir = PlatformUtils::GetExecutablePath().parent_path();
 			if (!exeDir.empty())
 			{
 				if (std::filesystem::exists(exeDir / path, ec) && !ec)

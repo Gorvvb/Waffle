@@ -1,6 +1,6 @@
 import sys
 import os
-import winreg
+import platform
 
 import requests
 import time
@@ -8,7 +8,14 @@ import urllib
 
 from zipfile import ZipFile
 
+IS_WINDOWS = platform.system() == "Windows"
+
+if IS_WINDOWS:
+    import winreg
+
 def GetSystemEnvironmentVariable(name):
+    if not IS_WINDOWS:
+        return os.getenv(name)
     key = winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, r"System\CurrentControlSet\Control\Session Manager\Environment")
     try:
         return winreg.QueryValueEx(key, name)[0]
@@ -16,6 +23,8 @@ def GetSystemEnvironmentVariable(name):
         return None
 
 def GetUserEnvironmentVariable(name):
+    if not IS_WINDOWS:
+        return os.getenv(name)
     key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Environment")
     try:
         return winreg.QueryValueEx(key, name)[0]
@@ -125,3 +134,18 @@ def UnzipFile(filepath, deleteZipFile=True):
 
     if deleteZipFile:
         os.remove(zipFilePath) # delete zip file
+
+def ExtractArchive(filepath, deleteArchiveFile=True):
+    # Premake ships as .zip on Windows and .tar.gz everywhere else.
+    if str(filepath).endswith(".zip"):
+        return UnzipFile(filepath, deleteZipFile=deleteArchiveFile)
+
+    import tarfile
+    archiveFilePath = os.path.abspath(filepath)
+    archiveFileLocation = os.path.dirname(archiveFilePath)
+
+    with tarfile.open(archiveFilePath, 'r:gz') as archive:
+        archive.extractall(path=archiveFileLocation)
+
+    if deleteArchiveFile:
+        os.remove(archiveFilePath)

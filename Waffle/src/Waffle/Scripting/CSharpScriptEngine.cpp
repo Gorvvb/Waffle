@@ -6,7 +6,12 @@
 #include "Waffle/Core/VFS.h"
 #include "Waffle/Core/Input.h"
 
+#ifdef WF_PLATFORM_WINDOWS
 #include <Windows.h>
+#else
+#include <dlfcn.h>
+#include <unistd.h>
+#endif
 #include <chrono>
 #include <filesystem>
 #include <cstdlib>

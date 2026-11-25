@@ -7,6 +7,9 @@
 #include <fstream>
 #include <chrono>
 #include <ctime>
+#include <cstdio>
+
+#include "Waffle/Utils/PlatformUtils.h"
 
 #if defined(WF_PLATFORM_WINDOWS)
 #include <windows.h>
@@ -24,7 +27,11 @@ namespace Waffle {
 		std::time_t now_c = std::chrono::system_clock::to_time_t(now);
 		char buf[100];
 		struct tm timeinfo;
+#ifdef WF_PLATFORM_WINDOWS
 		localtime_s(&timeinfo, &now_c);
+#else
+		localtime_r(&now_c, &timeinfo);
+#endif
 		std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &timeinfo);
 		return std::string(buf);
 	}
@@ -188,12 +195,7 @@ namespace Waffle {
 		}
 
 		// The Hub executable's folder (CWD-independent).
-		std::filesystem::path exeDir;
-		{
-			char exeBuf[MAX_PATH] = {};
-			if (GetModuleFileNameA(NULL, exeBuf, MAX_PATH) > 0)
-				exeDir = std::filesystem::path(exeBuf).parent_path();
-		}
+		std::filesystem::path exeDir = PlatformUtils::GetExecutablePath().parent_path();
 
 		// Locate template folder
 		std::vector<std::filesystem::path> templateCandidates = {
@@ -316,33 +318,19 @@ namespace Waffle {
 			return false;
 		}
 
-#if defined(WF_PLATFORM_WINDOWS)
-		std::string exeStr = std::filesystem::absolute(editorExe).string();
 		std::string argsStr = "\"" + std::filesystem::absolute(projectPath).string() + "\"";
-		std::string workingDirStr = std::filesystem::absolute(editorExe).parent_path().string();
+		std::filesystem::path workingDir = std::filesystem::absolute(editorExe).parent_path();
 
 		// Copy project imgui.ini into working directory so the editor launches with the project's layout.
 		std::filesystem::path projIni = projectPath / "imgui.ini";
 		if (std::filesystem::exists(projIni))
 		{
 			std::error_code ec;
-			std::filesystem::copy_file(projIni, std::filesystem::path(workingDirStr) / "imgui.ini",
+			std::filesystem::copy_file(projIni, workingDir / "imgui.ini",
 				std::filesystem::copy_options::overwrite_existing, ec);
 		}
 
-		HINSTANCE hInst = ShellExecuteA(
-			NULL,
-			"open",
-			exeStr.c_str(),
-			argsStr.c_str(),
-			workingDirStr.c_str(),
-			SW_SHOW
-		);
-
-		return (INT_PTR)hInst > 32;
-#else
-		return false;
-#endif
+		return PlatformUtils::LaunchProcess(editorExe, argsStr, workingDir);
 	}
 
 	std::filesystem::path ProjectManager::GetDefaultProjectsDirectory()
@@ -355,28 +343,35 @@ namespace Waffle {
 	std::filesystem::path ProjectManager::GetEditorExecutablePath()
 	{
 		// Resolve relative to the Hub executable first. The working directory depends on how the Hub was started.
-		std::filesystem::path hubDir;
-		{
-			char buffer[MAX_PATH] = {};
-			if (GetModuleFileNameA(NULL, buffer, MAX_PATH) > 0)
-				hubDir = std::filesystem::path(buffer).parent_path();
-		}
+		std::filesystem::path hubDir = PlatformUtils::GetExecutablePath().parent_path();
+
+		// Output layout is bin/<Config>-<system>-x86_64/<Project>/<exe>.
+		std::string buildDirTag = "linux";
+		std::string editorExeName = "WaffleEditor";
+#ifdef WF_PLATFORM_WINDOWS
+		buildDirTag = "windows";
+		editorExeName = "WaffleEditor.exe";
+#endif
+		std::string editorRel = "../WaffleEditor/" + editorExeName;
+
+		auto buildDir = [&](const char* config) { return "../../bin/" + std::string(config) + "-" + buildDirTag + "-x86_64/WaffleEditor/" + editorExeName; };
+		auto cwdBuildDir = [&](const char* config) { return "bin/" + std::string(config) + "-" + buildDirTag + "-x86_64/WaffleEditor/" + editorExeName; };
 
 		std::vector<std::filesystem::path> candidates = {
 			// Same-config sibling (Dist Hub -> Dist Editor).
-			hubDir / "../WaffleEditor/WaffleEditor.exe",
-			hubDir / "WaffleEditor.exe",
-			hubDir / "../../bin/Dist-windows-x86_64/WaffleEditor/WaffleEditor.exe",
-			hubDir / "../../bin/Release-windows-x86_64/WaffleEditor/WaffleEditor.exe",
-			hubDir / "../../bin/Debug-windows-x86_64/WaffleEditor/WaffleEditor.exe",
+			hubDir / editorRel,
+			hubDir / editorExeName,
+			hubDir / buildDir("Dist"),
+			hubDir / buildDir("Release"),
+			hubDir / buildDir("Debug"),
 			// Working-directory relatives (kept for compatibility).
-			"../WaffleEditor/WaffleEditor.exe",
-			"WaffleEditor/WaffleEditor.exe",
-			"bin/Dist-windows-x86_64/WaffleEditor/WaffleEditor.exe",
-			"bin/Release-windows-x86_64/WaffleEditor/WaffleEditor.exe",
-			"bin/Debug-windows-x86_64/WaffleEditor/WaffleEditor.exe",
-			"../bin/Debug-windows-x86_64/WaffleEditor/WaffleEditor.exe",
-			"WaffleEditor.exe"
+			"../WaffleEditor/" + editorExeName,
+			"WaffleEditor/" + editorExeName,
+			cwdBuildDir("Dist"),
+			cwdBuildDir("Release"),
+			cwdBuildDir("Debug"),
+			"../bin/Debug-" + buildDirTag + "-x86_64/WaffleEditor/" + editorExeName,
+			editorExeName
 		};
 
 		for (const auto& path : candidates)

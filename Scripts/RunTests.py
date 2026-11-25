@@ -15,6 +15,7 @@ Exits non-zero if anything fails. Designed to be CI-friendly.
 
 import argparse
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 LOG_NAME = "Waffle.log"
 TIMEOUT_SECONDS = 120
+
+IS_WINDOWS = platform.system() == "Windows"
+BUILD_TAG = "windows" if IS_WINDOWS else "linux"
+EXE_SUFFIX = ".exe" if IS_WINDOWS else ""
 
 MSBUILD_CANDIDATES = [
     r"C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe",
@@ -40,17 +45,25 @@ def find_msbuild():
 
 
 def build():
-    msbuild = find_msbuild()
-    if not msbuild:
-        print("BUILD FAIL: MSBuild not found")
-        return False
     print("== Building solution (Debug x64) ==")
-    result = subprocess.run(
-        [msbuild, str(REPO / "Waffle.slnx"), "-p:Configuration=Debug",
-         "-p:Platform=x64", "-m", "-v:m", "-nologo"],
-        cwd=REPO, capture_output=True, text=True)
-    errors = [line for line in (result.stdout + result.stderr).splitlines()
-              if " error " in line]
+    if IS_WINDOWS:
+        msbuild = find_msbuild()
+        if not msbuild:
+            print("BUILD FAIL: MSBuild not found")
+            return False
+        result = subprocess.run(
+            [msbuild, str(REPO / "Waffle.slnx"), "-p:Configuration=Debug",
+             "-p:Platform=x64", "-m", "-v:m", "-nologo"],
+            cwd=REPO, capture_output=True, text=True)
+        errors = [line for line in (result.stdout + result.stderr).splitlines()
+                  if " error " in line]
+    else:
+        jobs = str(os.cpu_count() or 4)
+        result = subprocess.run(
+            ["make", "-j" + jobs, "config=debug"],
+            cwd=REPO, capture_output=True, text=True)
+        errors = [line for line in result.stderr.splitlines() if "error:" in line]
+
     for line in errors[:10]:
         print(line)
     if result.returncode != 0 or errors:
@@ -61,9 +74,9 @@ def build():
 
 
 def run_unit_tests():
-    exe = REPO / "bin" / "Debug-windows-x86_64" / "WaffleTests" / "WaffleTests.exe"
+    exe = REPO / "bin" / (f"Debug-{BUILD_TAG}-x86_64") / "WaffleTests" / ("WaffleTests" + EXE_SUFFIX)
     if not exe.is_file():
-        print("UNIT FAIL: WaffleTests.exe not found (build first)")
+        print(f"UNIT FAIL: WaffleTests executable not found (build first): {exe}")
         return False
     print("== C++ unit tests ==")
     result = subprocess.run([str(exe)], cwd=str(exe.parent), capture_output=True, text=True,
@@ -80,14 +93,15 @@ def run_engine_tests():
     ok = True
     for backend in ("Vulkan", "OpenGL"):
         print(f"-- Backend: {backend} --")
-        if not run_engine_tests_for_backend(exe := REPO / "bin" / "Debug-windows-x86_64" / "WafflePlayer" / "WafflePlayer.exe", backend):
+        player = REPO / "bin" / (f"Debug-{BUILD_TAG}-x86_64") / "WafflePlayer" / ("WafflePlayer" + EXE_SUFFIX)
+        if not run_engine_tests_for_backend(player, backend):
             ok = False
     return ok
 
 
 def run_engine_tests_for_backend(exe, backend):
     if not exe.is_file():
-        print("ENGINE FAIL: WafflePlayer.exe not found (build first)")
+        print(f"ENGINE FAIL: WafflePlayer executable not found (build first): {exe}")
         return False
 
     run_dir = Path(os.environ.get("TEMP", REPO)) / f"waffle_engine_tests_{backend}"
@@ -112,8 +126,7 @@ def run_engine_tests_for_backend(exe, backend):
         pass
     if process.poll() is None:
         print("ENGINE FAIL: player did not quit within the timeout - killing")
-        subprocess.run(["taskkill", "/IM", "WafflePlayer.exe", "/F"],
-                       capture_output=True)
+        process.kill()
         return False
 
     if not log_path.exists():

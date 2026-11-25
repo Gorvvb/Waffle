@@ -1,0 +1,5 @@
+# Shell scripts must stay LF or bash refuses them on Linux (bad interpreter).
+*.sh text eol=lf
+# Batch scripts likewise want CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf

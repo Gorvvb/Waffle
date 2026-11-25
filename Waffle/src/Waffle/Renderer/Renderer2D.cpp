@@ -137,7 +137,12 @@ namespace Waffle {
 
 		std::array<Ref<Texture2D>, MaxTextureSlotCapacity> TextureSlots;
 		uint32_t TextureSlotIndex = 1; // 0 = white texture;
-		
+
+		// One-entry memo for the slot scan: consecutive draws overwhelmingly share one texture (tiles, particles, glyph runs),
+		// and each miss walks the slots through a virtual operator==.
+		Texture2D* LastSlotTexture = nullptr;
+		uint32_t LastSlotIndex = 0;
+
 		glm::vec4 QuadVertexPositions[4];
 
 		enum class PrimitiveType { None = 0, Quad, Circle, Line };
@@ -202,6 +207,34 @@ namespace Waffle {
 			s_Data.Commands.push_back({ Renderer2DData::PrimitiveType::Line, s_Data.LineVertexCount - vertexCount, 0, 0 });
 		}
 		s_Data.Commands.back().ElementCount += vertexCount;
+	}
+
+	// Returns the batch slot serving `texture`, binding it into a free slot when needed (flushing first when full).
+	float Renderer2D::FindOrAddTextureSlot(const Ref<Texture2D>& texture)
+	{
+		if (texture.get() == s_Data.LastSlotTexture)
+			return (float)s_Data.LastSlotIndex;
+
+		for (uint32_t i = 1; i < s_Data.TextureSlotIndex; i++)
+		{
+			if (*s_Data.TextureSlots[i].get() == *texture.get())
+			{
+				s_Data.LastSlotTexture = texture.get();
+				s_Data.LastSlotIndex = i;
+				return (float)i;
+			}
+		}
+
+		if (s_Data.TextureSlotIndex >= s_Data.MaxTextureSlots)
+			NextBatch();
+
+		float index = (float)s_Data.TextureSlotIndex;
+		s_Data.TextureSlots[s_Data.TextureSlotIndex] = texture;
+		s_Data.TextureSlotIndex++;
+
+		s_Data.LastSlotTexture = texture.get();
+		s_Data.LastSlotIndex = (uint32_t)index;
+		return index;
 	}
 
 	void Renderer2D::Init()
@@ -320,7 +353,7 @@ namespace Waffle {
 		pipelineDesc.DepthWrite = true;
 
 		pipelineDesc.Shader = s_Data.QuadShader;
-		s_Data.QuadPipeline = GraphicsPipeline::Create(pipelineDesc);
+				s_Data.QuadPipeline = GraphicsPipeline::Create(pipelineDesc);
 
 		pipelineDesc.Shader = s_Data.CircleShader;
 		s_Data.CirclePipeline = GraphicsPipeline::Create(pipelineDesc);
@@ -919,26 +952,7 @@ namespace Waffle {
 		if (s_Data.QuadIndexCount >= s_Data.MaxIndices)
 			NextBatch();
 
-		float textureIndex = 0.0f;
-
-		for (uint32_t i = 1; i < s_Data.TextureSlotIndex; i++)
-		{
-			if (*s_Data.TextureSlots[i].get() == *texture.get())
-			{
-				textureIndex = (float)i;
-				break;
-			}
-		}
-
-		if (textureIndex == 0.0f)
-		{
-			if (s_Data.TextureSlotIndex >= s_Data.MaxTextureSlots)
-				NextBatch();
-
-			textureIndex = (float)s_Data.TextureSlotIndex;
-			s_Data.TextureSlots[s_Data.TextureSlotIndex] = texture;
-			s_Data.TextureSlotIndex++;
-		}
+		float textureIndex = FindOrAddTextureSlot(texture);
 
 		for (size_t i = 0; i < quadVertexCount; i++)
 		{
@@ -1039,26 +1053,7 @@ namespace Waffle {
 		if (s_Data.QuadIndexCount >= s_Data.MaxIndices)
 			NextBatch();
 
-		float textureIndex = 0.0f;
-
-		for (uint32_t i = 1; i < s_Data.TextureSlotIndex; i++)
-		{
-			if (*s_Data.TextureSlots[i].get() == *texture.get())
-			{
-				textureIndex = (float)i;
-				break;
-			}
-		}
-
-		if (textureIndex == 0.0f)
-		{
-			if (s_Data.TextureSlotIndex >= s_Data.MaxTextureSlots)
-				NextBatch();
-
-			textureIndex = (float)s_Data.TextureSlotIndex;
-			s_Data.TextureSlots[s_Data.TextureSlotIndex] = texture;
-			s_Data.TextureSlotIndex++;
-		}
+		float textureIndex = FindOrAddTextureSlot(texture);
 
 		for (size_t i = 0; i < quadVertexCount; i++)
 		{
@@ -1166,26 +1161,7 @@ namespace Waffle {
 		if (s_Data.QuadIndexCount >= s_Data.MaxIndices)
 			NextBatch();
 
-		float textureIndex = 0.0f;
-
-		for (uint32_t i = 1; i < s_Data.TextureSlotIndex; i++)
-		{
-			if (*s_Data.TextureSlots[i].get() == *texture.get())
-			{
-				textureIndex = (float)i;
-				break;
-			}
-		}
-
-		if (textureIndex == 0.0f)
-		{
-			if (s_Data.TextureSlotIndex >= s_Data.MaxTextureSlots)
-				NextBatch();
-
-			textureIndex = (float)s_Data.TextureSlotIndex;
-			s_Data.TextureSlots[s_Data.TextureSlotIndex] = texture;
-			s_Data.TextureSlotIndex++;
-		}
+		float textureIndex = FindOrAddTextureSlot(texture);
 
 		for (size_t i = 0; i < quadVertexCount; i++)
 		{
@@ -1213,22 +1189,10 @@ namespace Waffle {
 		float penX = penPosition.x;
 		const float baseline = penPosition.y;
 
-		// Resolved lazily per glyph: a NextBatch() inside the loop clears the texture slots, so the atlas index must be looked up again after it.
+		// Looked up per glyph: a NextBatch() inside the loop clears the texture slots (and the memo), so the atlas index must be re-resolved after it.
 		auto findOrAddAtlasSlot = [&atlas]() -> float
 		{
-			for (uint32_t i = 1; i < s_Data.TextureSlotIndex; i++)
-			{
-				if (*s_Data.TextureSlots[i].get() == *atlas.get())
-					return (float)i;
-			}
-
-			if (s_Data.TextureSlotIndex >= s_Data.MaxTextureSlots)
-				NextBatch();
-
-			float index = (float)s_Data.TextureSlotIndex;
-			s_Data.TextureSlots[s_Data.TextureSlotIndex] = atlas;
-			s_Data.TextureSlotIndex++;
-			return index;
+			return FindOrAddTextureSlot(atlas);
 		};
 
 		for (char c : text)

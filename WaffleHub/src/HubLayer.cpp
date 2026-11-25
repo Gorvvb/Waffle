@@ -4,6 +4,7 @@
 #include "Waffle/Utils/PlatformUtils.h"
 
 #include <imgui/imgui.h>
+#include <cstdio>
 #include <filesystem>
 #include <algorithm>
 
@@ -112,17 +113,16 @@ namespace Waffle {
 		ProjectManager::Init();
 
 		std::filesystem::path defaultDir = ProjectManager::GetDefaultProjectsDirectory();
-		strcpy_s(m_NewProjectPathBuffer, sizeof(m_NewProjectPathBuffer), defaultDir.string().c_str());
+		std::snprintf(m_NewProjectPathBuffer, sizeof(m_NewProjectPathBuffer), "%s", defaultDir.string().c_str());
 
 		// Resolve next to the executable first - the CWD depends on how the Hub was launched (VS uses the project folder).
 		std::filesystem::path logoPath = "Resources/Icons/logo.png";
 		if (!std::filesystem::exists(logoPath))
 		{
-			char exeBuf[MAX_PATH] = {};
-			if (GetModuleFileNameA(NULL, exeBuf, MAX_PATH) > 0)
+			std::filesystem::path exeDir = PlatformUtils::GetExecutablePath().parent_path();
+			if (!exeDir.empty())
 			{
-				std::filesystem::path exeRelative =
-					std::filesystem::path(exeBuf).parent_path() / "Resources/Icons/logo.png";
+				std::filesystem::path exeRelative = exeDir / "Resources/Icons/logo.png";
 				if (std::filesystem::exists(exeRelative))
 					logoPath = exeRelative;
 			}
@@ -562,7 +562,7 @@ namespace Waffle {
 		{
 			std::string folder = FileDialogs::OpenFolder();
 			if (!folder.empty())
-				strcpy_s(m_NewProjectPathBuffer, sizeof(m_NewProjectPathBuffer), folder.c_str());
+				std::snprintf(m_NewProjectPathBuffer, sizeof(m_NewProjectPathBuffer), "%s", folder.c_str());
 		}
 
 		if (!m_StatusMessage.empty())
@@ -612,7 +612,11 @@ namespace Waffle {
 			ImGui::TextColored(HubStyle::Text, "%s", value.c_str());
 		};
 
-		KV("Engine version", "1.0.0 (Windows x64)");
+		#ifdef WF_PLATFORM_WINDOWS
+		KV("Engine version", "2.0.0 (Windows x64)");
+#else
+		KV("Engine version", "2.0.0 (Linux x64)");
+#endif
 
 		HubSectionLabel("PATHS");
 
@@ -622,15 +626,12 @@ namespace Waffle {
 			ImGui::TextColored(HubStyle::Text, "%s",
 				ProjectManager::GetEditorExecutablePath().string().c_str());
 			ImGui::SameLine(0.0f, 8.0f);
-#ifdef WF_PLATFORM_WINDOWS
 			if (HubGhostButton("Reveal", ImVec2(84.0f, 30.0f)))
 			{
 				std::filesystem::path exeFull = std::filesystem::absolute(
 					ProjectManager::GetEditorExecutablePath());
-				std::string explorerArg = "/select,\"" + exeFull.string() + "\"";
-				ShellExecuteA(NULL, "open", "explorer.exe", explorerArg.c_str(), NULL, SW_SHOW);
+				PlatformUtils::RevealInFileManager(exeFull);
 			}
-#endif
 		}
 
 		{
@@ -643,7 +644,7 @@ namespace Waffle {
 			{
 				std::string folder = FileDialogs::OpenFolder();
 				if (!folder.empty())
-					strcpy_s(m_NewProjectPathBuffer, sizeof(m_NewProjectPathBuffer), folder.c_str());
+					std::snprintf(m_NewProjectPathBuffer, sizeof(m_NewProjectPathBuffer), "%s", folder.c_str());
 			}
 		}
 

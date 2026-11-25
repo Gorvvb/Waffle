@@ -3,7 +3,6 @@ project "Waffle"
 	language "C++"
 	cppdialect "C++20"
 	staticruntime "off"
-	buildoptions { "/utf-8" }
 
 	targetdir ("%{wks.location}/bin/" .. outputdir .. "/%{prj.name}")
 	objdir ("%{wks.location}/bin-int/" .. outputdir .. "/%{prj.name}")
@@ -24,12 +23,23 @@ project "Waffle"
 		"vendor/ImGuizmo/src/ImGuizmo.cpp",
 	}
 
+	-- Platform layers are per-OS: the other platform's sources cannot even parse here.
+	filter "system:windows"
+		removefiles { "src/Platform/Linux/**" }
+
+	filter "system:linux"
+		removefiles { "src/Platform/Windows/**" }
+
+	filter {}
+
 	defines
 	{
 		"_CRT_SECURE_NO_WARNINGS",
 		"VK_NO_PROTOTYPES",
 		"GLFW_INCLUDE_NONE",
-		"YAML_CPP_STATIC_DEFINE"
+		"YAML_CPP_STATIC_DEFINE",
+		-- Jolt settings are PUBLIC in CMake; these must match Waffle/vendor/JoltPhysics/premake5.lua.
+		"JPH_DISABLE_CUSTOM_ALLOCATOR"
 	}
 
 	includedirs
@@ -37,6 +47,7 @@ project "Waffle"
 		"src",
 		"vendor/spdlog/include",
 		"%{Includedir.Box2D}",
+		"%{Includedir.Jolt}",
 		"%{Includedir.GLFW}",
 		"%{Includedir.GLAD}",
 		"%{Includedir.ImGui}",
@@ -53,63 +64,116 @@ project "Waffle"
 	links
 	{
 		"Box2D",
+		"Jolt",
 		"GLFW",
 		"GLAD",
 		"ImGui",
-		"opengl32.lib",
 		"yaml-cpp",
 		"%{Library.Vulkan}"
 	}
 
-	filter "files:vendor/ImGuizmo/src/**.cpp"
-	enablepch "Off"
+	-- Static libs propagate their links, so the window/input system dependencies live here.
+	filter "system:windows"
+		links { "opengl32.lib" }
 
-	filter "files:vendor/lua/**.c"
-	enablepch "Off"
+	filter "system:linux"
+		pic "on"
+		links { "GL", "X11", "Xrandr", "Xi", "Xcursor", "Xinerama", "pthread", "dl" }
+		libdirs { "%{Librarydir.VulkanSDK}" }
+
+	filter {}
 
 	filter "system:windows"
+		buildoptions { "/utf-8" }
 		systemversion "latest"
 
+	filter {}
+
+	filter "configurations:Debug"
 		defines
 		{
+			"WF_DEBUG",
+			"JPH_DEBUG",
+			"JPH_FLOATING_POINT_EXCEPTIONS_ENABLED",
+			"JPH_DEBUG_RENDERER",
+			"JPH_PROFILE_ENABLED"
 		}
-	
-	filter "configurations:Debug"
-		defines "WF_DEBUG"
 		runtime "Debug"
 		symbols "on"
-		linkoptions { "/IGNORE:4099", "/IGNORE:4006" }
 
+	filter "configurations:Release"
+		defines
+		{
+			"WF_RELEASE",
+			"JPH_FLOATING_POINT_EXCEPTIONS_ENABLED",
+			"JPH_DEBUG_RENDERER",
+			"JPH_PROFILE_ENABLED"
+		}
+		runtime "Release"
+		optimize "on"
+
+	filter "configurations:Dist"
+		defines "WF_DIST"
+		runtime "Release"
+		optimize "on"
+		symbols "off"
+
+	-- shaderc + SPIRV-Cross for runtime shader compilation; per-config names resolve in Dependencies.lua.
+	filter { "system:windows", "configurations:Debug" }
+		linkoptions { "/IGNORE:4099", "/IGNORE:4006" }
 		links
 		{
 			"%{Library.ShaderC_Debug}",
 			"%{Library.SPIRV_Cross_Debug}",
 			"%{Library.SPIRV_Cross_GLSL_Debug}"
 		}
-	
-	filter "configurations:Release"
-		defines "WF_RELEASE"
-		runtime "Release"
-		optimize "on"
-		linkoptions { "/IGNORE:4099", "/IGNORE:4006" }
 
+	filter { "system:windows", "configurations:Release" }
+		linkoptions { "/IGNORE:4099", "/IGNORE:4006" }
 		links
 		{
 			"%{Library.ShaderC_Release}",
 			"%{Library.SPIRV_Cross_Release}",
 			"%{Library.SPIRV_Cross_GLSL_Release}"
 		}
-	
-	filter "configurations:Dist"
-		defines "WF_DIST"
-		runtime "Release"
-		optimize "on"
-		symbols "off"
-		linkoptions { "/IGNORE:4099", "/IGNORE:4006" }
 
+	filter { "system:windows", "configurations:Dist" }
+		linkoptions { "/IGNORE:4099", "/IGNORE:4006" }
 		links
 		{
 			"%{Library.ShaderC_Release}",
 			"%{Library.SPIRV_Cross_Release}",
 			"%{Library.SPIRV_Cross_GLSL_Release}"
 		}
+
+	filter { "system:linux", "configurations:Debug" }
+		links
+		{
+			"%{Library.ShaderC_Debug}",
+			"%{Library.SPIRV_Cross_Debug}",
+			"%{Library.SPIRV_Cross_GLSL_Debug}"
+		}
+
+	filter { "system:linux", "configurations:Release" }
+		links
+		{
+			"%{Library.ShaderC_Release}",
+			"%{Library.SPIRV_Cross_Release}",
+			"%{Library.SPIRV_Cross_GLSL_Release}"
+		}
+
+	filter { "system:linux", "configurations:Dist" }
+		links
+		{
+			"%{Library.ShaderC_Release}",
+			"%{Library.SPIRV_Cross_Release}",
+			"%{Library.SPIRV_Cross_GLSL_Release}"
+		}
+
+	filter "files:vendor/ImGuizmo/src/**.cpp"
+		enablepch "Off"
+
+	filter "files:vendor/lua/**.c"
+		enablepch "Off"
+
+	filter {}
