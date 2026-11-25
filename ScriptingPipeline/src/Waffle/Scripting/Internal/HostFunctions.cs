@@ -122,6 +122,18 @@ internal unsafe struct HostFunctions
     // render backend (append-only ABI: never reorder or remove - only add)
     public IntPtr GetRenderBackend;
     public IntPtr SetRenderBackend;
+
+    // physics 3D (Jolt) (append-only ABI: never reorder or remove - only add)
+    public IntPtr SetLinearVelocity3D;
+    public IntPtr GetLinearVelocity3D;
+    public IntPtr AddForce3D;
+    public IntPtr AddImpulse3D;
+    public IntPtr AddTorque3D;
+    public IntPtr SetAngularVelocity3D;
+    public IntPtr GetAngularVelocity3D;
+    public IntPtr SetBodyType3D;
+    public IntPtr GetBodyType3D;
+    public IntPtr Raycast3D;
 }
 
 /// <summary>Mirror of CSharpScriptHost::ScriptFieldKind.</summary>
@@ -141,6 +153,11 @@ internal static class ContactKind
     public const int CollisionEnd = 1;
     public const int TriggerBegin = 2;
     public const int TriggerEnd = 3;
+    // 3D (Jolt) variants - appended so existing values keep their meaning.
+    public const int CollisionBegin3D = 4;
+    public const int CollisionEnd3D = 5;
+    public const int TriggerBegin3D = 6;
+    public const int TriggerEnd3D = 7;
 }
 
 /// <summary>Mirror of CSharpScriptHost::ScriptFieldDef (filled by ScrapeFields).</summary>

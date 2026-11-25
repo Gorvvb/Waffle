@@ -116,7 +116,7 @@ namespace YAML {
 }
 
 // Bump when the scene/prefab format changes; readers fall back to 1 when the field is absent (pre-versioning files).
-constexpr int WF_SCENE_FORMAT_VERSION = 2;
+	constexpr int WF_SCENE_FORMAT_VERSION = 3;
 
 namespace Waffle {
 
@@ -169,6 +169,29 @@ namespace Waffle {
 
 		WF_CORE_ASSERT(false, "Unknown body type!");
 		return Rigidbody2DComponent::BodyType::Static;
+	}
+
+	static std::string Rigidbody3DBodyTypeToString(Rigidbody3DComponent::BodyType bodyType)
+	{
+		switch (bodyType)
+		{
+			case Rigidbody3DComponent::BodyType::Static:	return "Static";
+			case Rigidbody3DComponent::BodyType::Dynamic:	return "Dynamic";
+			case Rigidbody3DComponent::BodyType::Kinematic: return "Kinematic";
+		}
+
+		WF_CORE_ASSERT(false, "Unknown body type!");
+		return {};
+	}
+
+	static Rigidbody3DComponent::BodyType Rigidbody3DFromString(const std::string& bodyTypeString)
+	{
+		if (bodyTypeString == "Static") return Rigidbody3DComponent::BodyType::Static;
+		if (bodyTypeString == "Dynamic") return Rigidbody3DComponent::BodyType::Dynamic;
+		if (bodyTypeString == "Kinematic") return Rigidbody3DComponent::BodyType::Kinematic;
+
+		WF_CORE_ASSERT(false, "Unknown body type!");
+		return Rigidbody3DComponent::BodyType::Static;
 	}
 
 	SceneSerializer::SceneSerializer(const Ref<Scene>& scene)
@@ -358,6 +381,42 @@ namespace Waffle {
 			out << YAML::Key << "SortingOrder" << YAML::Value << circleRendererComponent.SortingOrder;
 
 			out << YAML::EndMap; // CircleRendererComponent
+		}
+
+		if (entity.HasComponent<MeshRendererComponent>())
+		{
+			out << YAML::Key << "MeshRendererComponent";
+			out << YAML::BeginMap; // MeshRendererComponent
+
+			auto& meshRendererComponent = entity.GetComponent<MeshRendererComponent>();
+			if (!meshRendererComponent.MeshPath.empty())
+				out << YAML::Key << "MeshPath" << YAML::Value << GetNormalizedAssetPath(meshRendererComponent.MeshPath);
+
+			if (!meshRendererComponent.TexturePath.empty())
+				out << YAML::Key << "TexturePath" << YAML::Value << GetNormalizedAssetPath(meshRendererComponent.TexturePath);
+
+			out << YAML::Key << "FilterMode" << YAML::Value << static_cast<int>(meshRendererComponent.FilterMode);
+			out << YAML::Key << "Color" << YAML::Value << meshRendererComponent.Color;
+			out << YAML::Key << "TilingFactor" << YAML::Value << meshRendererComponent.TilingFactor;
+			out << YAML::Key << "Shininess" << YAML::Value << meshRendererComponent.Shininess;
+
+			out << YAML::EndMap; // MeshRendererComponent
+		}
+
+		if (entity.HasComponent<LightComponent>())
+		{
+			out << YAML::Key << "LightComponent";
+			out << YAML::BeginMap; // LightComponent
+
+			auto& lightComponent = entity.GetComponent<LightComponent>();
+			out << YAML::Key << "Type" << YAML::Value << static_cast<int>(lightComponent.Type);
+			out << YAML::Key << "Color" << YAML::Value << lightComponent.Color;
+			out << YAML::Key << "Intensity" << YAML::Value << lightComponent.Intensity;
+			out << YAML::Key << "Range" << YAML::Value << lightComponent.Range;
+			out << YAML::Key << "InnerConeAngleDeg" << YAML::Value << lightComponent.InnerConeAngleDeg;
+			out << YAML::Key << "OuterConeAngleDeg" << YAML::Value << lightComponent.OuterConeAngleDeg;
+
+			out << YAML::EndMap; // LightComponent
 		}
 
 		if (entity.HasComponent<UICanvasComponent>())
@@ -674,6 +733,70 @@ namespace Waffle {
 				out << v;
 			out << YAML::EndSeq;
 			out << YAML::EndMap;
+		}
+
+		if (entity.HasComponent<Rigidbody3DComponent>())
+		{
+			out << YAML::Key << "Rigidbody3DComponent";
+			out << YAML::BeginMap; // Rigidbody3DComponent
+
+			auto& rb3dComponent = entity.GetComponent<Rigidbody3DComponent>();
+			out << YAML::Key << "BodyType" << YAML::Value << Rigidbody3DBodyTypeToString(rb3dComponent.Type);
+			out << YAML::Key << "FixedRotation" << YAML::Value << rb3dComponent.FixedRotation;
+			out << YAML::Key << "Mass" << YAML::Value << rb3dComponent.Mass;
+			out << YAML::Key << "LinearDamping" << YAML::Value << rb3dComponent.LinearDamping;
+			out << YAML::Key << "AngularDamping" << YAML::Value << rb3dComponent.AngularDamping;
+
+			out << YAML::EndMap; // Rigidbody3DComponent
+		}
+
+		if (entity.HasComponent<BoxCollider3DComponent>())
+		{
+			out << YAML::Key << "BoxCollider3DComponent";
+			out << YAML::BeginMap; // BoxCollider3DComponent
+
+			auto& bc3dComponent = entity.GetComponent<BoxCollider3DComponent>();
+			out << YAML::Key << "Offset" << YAML::Value << bc3dComponent.Offset;
+			out << YAML::Key << "HalfSize" << YAML::Value << bc3dComponent.HalfSize;
+			out << YAML::Key << "Density" << YAML::Value << bc3dComponent.Density;
+			out << YAML::Key << "Friction" << YAML::Value << bc3dComponent.Friction;
+			out << YAML::Key << "Restitution" << YAML::Value << bc3dComponent.Restitution;
+			out << YAML::Key << "IsTrigger" << YAML::Value << bc3dComponent.IsTrigger;
+
+			out << YAML::EndMap; // BoxCollider3DComponent
+		}
+
+		if (entity.HasComponent<SphereCollider3DComponent>())
+		{
+			out << YAML::Key << "SphereCollider3DComponent";
+			out << YAML::BeginMap; // SphereCollider3DComponent
+
+			auto& sc3dComponent = entity.GetComponent<SphereCollider3DComponent>();
+			out << YAML::Key << "Offset" << YAML::Value << sc3dComponent.Offset;
+			out << YAML::Key << "Radius" << YAML::Value << sc3dComponent.Radius;
+			out << YAML::Key << "Density" << YAML::Value << sc3dComponent.Density;
+			out << YAML::Key << "Friction" << YAML::Value << sc3dComponent.Friction;
+			out << YAML::Key << "Restitution" << YAML::Value << sc3dComponent.Restitution;
+			out << YAML::Key << "IsTrigger" << YAML::Value << sc3dComponent.IsTrigger;
+
+			out << YAML::EndMap; // SphereCollider3DComponent
+		}
+
+		if (entity.HasComponent<CapsuleCollider3DComponent>())
+		{
+			out << YAML::Key << "CapsuleCollider3DComponent";
+			out << YAML::BeginMap; // CapsuleCollider3DComponent
+
+			auto& cc3dComponent = entity.GetComponent<CapsuleCollider3DComponent>();
+			out << YAML::Key << "Offset" << YAML::Value << cc3dComponent.Offset;
+			out << YAML::Key << "Radius" << YAML::Value << cc3dComponent.Radius;
+			out << YAML::Key << "Height" << YAML::Value << cc3dComponent.Height;
+			out << YAML::Key << "Density" << YAML::Value << cc3dComponent.Density;
+			out << YAML::Key << "Friction" << YAML::Value << cc3dComponent.Friction;
+			out << YAML::Key << "Restitution" << YAML::Value << cc3dComponent.Restitution;
+			out << YAML::Key << "IsTrigger" << YAML::Value << cc3dComponent.IsTrigger;
+
+			out << YAML::EndMap; // CapsuleCollider3DComponent
 		}
 
 		out << YAML::EndMap; // Entity
@@ -999,6 +1122,125 @@ namespace Waffle {
 				crc.SortingLayer = circleRendererComponent["SortingLayer"].as<int>(0);
 			if (circleRendererComponent["SortingOrder"])
 				crc.SortingOrder = circleRendererComponent["SortingOrder"].as<int>(0);
+		}
+
+		auto meshRendererComponent = entityNode["MeshRendererComponent"];
+		if (meshRendererComponent)
+		{
+			auto& mrc = deserializedEntity.AddComponent<MeshRendererComponent>();
+			if (meshRendererComponent["MeshPath"])
+				mrc.MeshPath = meshRendererComponent["MeshPath"].as<std::string>();
+			if (meshRendererComponent["TexturePath"])
+			{
+				mrc.TexturePath = meshRendererComponent["TexturePath"].as<std::string>();
+				std::filesystem::path resolved = ResolveTexturePath(mrc.TexturePath);
+				if (!resolved.empty() && (std::filesystem::exists(resolved) || VFS::Exists(resolved)))
+					mrc.Texture = Texture2D::Create(resolved.string(), mrc.FilterMode);
+			}
+			if (meshRendererComponent["FilterMode"])
+			{
+				mrc.FilterMode = static_cast<Waffle::TextureFilter>(meshRendererComponent["FilterMode"].as<int>());
+				if (mrc.Texture)
+				{
+					std::string currentTexturePath = mrc.Texture->GetPath();
+					mrc.Texture = Texture2D::Create(currentTexturePath, mrc.FilterMode);
+				}
+			}
+			if (meshRendererComponent["Color"])
+				mrc.Color = meshRendererComponent["Color"].as<glm::vec4>();
+			if (meshRendererComponent["TilingFactor"])
+				mrc.TilingFactor = meshRendererComponent["TilingFactor"].as<glm::vec2>();
+			if (meshRendererComponent["Shininess"])
+				mrc.Shininess = meshRendererComponent["Shininess"].as<float>();
+		}
+
+		auto lightComponent = entityNode["LightComponent"];
+		if (lightComponent)
+		{
+			auto& light = deserializedEntity.AddComponent<LightComponent>();
+			if (lightComponent["Type"])
+				light.Type = static_cast<LightComponent::LightType>(lightComponent["Type"].as<int>());
+			if (lightComponent["Color"])
+				light.Color = lightComponent["Color"].as<glm::vec3>();
+			if (lightComponent["Intensity"])
+				light.Intensity = lightComponent["Intensity"].as<float>();
+			if (lightComponent["Range"])
+				light.Range = lightComponent["Range"].as<float>();
+			if (lightComponent["InnerConeAngleDeg"])
+				light.InnerConeAngleDeg = lightComponent["InnerConeAngleDeg"].as<float>();
+			if (lightComponent["OuterConeAngleDeg"])
+				light.OuterConeAngleDeg = lightComponent["OuterConeAngleDeg"].as<float>();
+		}
+
+		auto rigidbody3DComponent = entityNode["Rigidbody3DComponent"];
+		if (rigidbody3DComponent)
+		{
+			auto& rb3d = deserializedEntity.AddComponent<Rigidbody3DComponent>();
+			rb3d.Type = Rigidbody3DFromString(rigidbody3DComponent["BodyType"] ? rigidbody3DComponent["BodyType"].as<std::string>() : "Static");
+			if (rigidbody3DComponent["FixedRotation"])
+				rb3d.FixedRotation = rigidbody3DComponent["FixedRotation"].as<bool>();
+			if (rigidbody3DComponent["Mass"])
+				rb3d.Mass = rigidbody3DComponent["Mass"].as<float>();
+			if (rigidbody3DComponent["LinearDamping"])
+				rb3d.LinearDamping = rigidbody3DComponent["LinearDamping"].as<float>();
+			if (rigidbody3DComponent["AngularDamping"])
+				rb3d.AngularDamping = rigidbody3DComponent["AngularDamping"].as<float>();
+		}
+
+		auto boxCollider3DComponent = entityNode["BoxCollider3DComponent"];
+		if (boxCollider3DComponent)
+		{
+			auto& bc3d = deserializedEntity.AddComponent<BoxCollider3DComponent>();
+			if (boxCollider3DComponent["Offset"])
+				bc3d.Offset = boxCollider3DComponent["Offset"].as<glm::vec3>();
+			if (boxCollider3DComponent["HalfSize"])
+				bc3d.HalfSize = boxCollider3DComponent["HalfSize"].as<glm::vec3>();
+			if (boxCollider3DComponent["Density"])
+				bc3d.Density = boxCollider3DComponent["Density"].as<float>();
+			if (boxCollider3DComponent["Friction"])
+				bc3d.Friction = boxCollider3DComponent["Friction"].as<float>();
+			if (boxCollider3DComponent["Restitution"])
+				bc3d.Restitution = boxCollider3DComponent["Restitution"].as<float>();
+			if (boxCollider3DComponent["IsTrigger"])
+				bc3d.IsTrigger = boxCollider3DComponent["IsTrigger"].as<bool>();
+		}
+
+		auto sphereCollider3DComponent = entityNode["SphereCollider3DComponent"];
+		if (sphereCollider3DComponent)
+		{
+			auto& sc3d = deserializedEntity.AddComponent<SphereCollider3DComponent>();
+			if (sphereCollider3DComponent["Offset"])
+				sc3d.Offset = sphereCollider3DComponent["Offset"].as<glm::vec3>();
+			if (sphereCollider3DComponent["Radius"])
+				sc3d.Radius = sphereCollider3DComponent["Radius"].as<float>();
+			if (sphereCollider3DComponent["Density"])
+				sc3d.Density = sphereCollider3DComponent["Density"].as<float>();
+			if (sphereCollider3DComponent["Friction"])
+				sc3d.Friction = sphereCollider3DComponent["Friction"].as<float>();
+			if (sphereCollider3DComponent["Restitution"])
+				sc3d.Restitution = sphereCollider3DComponent["Restitution"].as<float>();
+			if (sphereCollider3DComponent["IsTrigger"])
+				sc3d.IsTrigger = sphereCollider3DComponent["IsTrigger"].as<bool>();
+		}
+
+		auto capsuleCollider3DComponent = entityNode["CapsuleCollider3DComponent"];
+		if (capsuleCollider3DComponent)
+		{
+			auto& cc3d = deserializedEntity.AddComponent<CapsuleCollider3DComponent>();
+			if (capsuleCollider3DComponent["Offset"])
+				cc3d.Offset = capsuleCollider3DComponent["Offset"].as<glm::vec3>();
+			if (capsuleCollider3DComponent["Radius"])
+				cc3d.Radius = capsuleCollider3DComponent["Radius"].as<float>();
+			if (capsuleCollider3DComponent["Height"])
+				cc3d.Height = capsuleCollider3DComponent["Height"].as<float>();
+			if (capsuleCollider3DComponent["Density"])
+				cc3d.Density = capsuleCollider3DComponent["Density"].as<float>();
+			if (capsuleCollider3DComponent["Friction"])
+				cc3d.Friction = capsuleCollider3DComponent["Friction"].as<float>();
+			if (capsuleCollider3DComponent["Restitution"])
+				cc3d.Restitution = capsuleCollider3DComponent["Restitution"].as<float>();
+			if (capsuleCollider3DComponent["IsTrigger"])
+				cc3d.IsTrigger = capsuleCollider3DComponent["IsTrigger"].as<bool>();
 		}
 
 		auto canvasNode = entityNode["UICanvasComponent"];

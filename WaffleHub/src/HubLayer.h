@@ -35,7 +35,8 @@ namespace Waffle {
 		// Template choices for the New Project tab; extend this enum and the card-rendering loop when adding more.
 		enum class ProjectTemplate
 		{
-			Blank2D = 0
+			Blank2D = 0,
+			Blank3D = 1
 		};
 
 		HubTab m_CurrentTab = HubTab::Projects;

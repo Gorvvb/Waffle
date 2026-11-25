@@ -7,6 +7,23 @@
 
 #include <Waffle/Utils/PlatformUtils.h>
 
+#ifdef WF_PLATFORM_WINDOWS
+#include <crtdbg.h>
+// Route CRT debug reports (heap checks, asserts) to stderr instead of a modal dialog so
+// automated runs capture the assertion text instead of blocking on a popup.
+namespace {
+	const bool s_CrtReportToStderr = [] {
+		_CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
+		_CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
+		_CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+		_CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+		_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+		_CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+		return true;
+	}();
+}
+#endif
+
 #include <filesystem>
 #include <fstream>
 

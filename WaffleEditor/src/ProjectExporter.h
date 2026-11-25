@@ -3,6 +3,8 @@
 #include <string>
 #include <filesystem>
 
+#include <glm/glm.hpp>
+
 namespace Waffle {
 
 	struct ExportOptions
@@ -13,7 +15,7 @@ namespace Waffle {
 		std::string CustomIconPath;
 		std::string SelectedScenePath;
 		std::vector<std::string> SceneList;
-		float Gravity = -9.8f;
+		glm::vec3 Gravity = { 0.0f, -9.8f, 0.0f }; // 2D physics uses the Y component
 	};
 
 	class ProjectExporter

@@ -8,6 +8,52 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <glad/glad.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+namespace Waffle {
+
+	// Writes an uncompressed 24-bit BMP from RGBA8 pixel data (bottom-up rows, as GL reads them).
+	static void WriteBMP(const char* path, const unsigned char* rgba, uint32_t width, uint32_t height)
+	{
+		const int rowSize = (int)(width * 3 + 3) & ~3;
+		const uint32_t dataSize = rowSize * height;
+		std::vector<unsigned char> bmp(54 + dataSize, 0);
+		const uint32_t fileSize = 54 + dataSize;
+		bmp[0] = 'B'; bmp[1] = 'M';
+		memcpy(&bmp[2], &fileSize, 4);
+		bmp[10] = 54;
+		const uint32_t headerSize = 40;
+		memcpy(&bmp[14], &headerSize, 4);
+		const int32_t w = (int32_t)width, h = (int32_t)height;
+		memcpy(&bmp[18], &w, 4);
+		memcpy(&bmp[22], &h, 4);
+		bmp[26] = 1;
+		bmp[28] = 24;
+		memcpy(&bmp[34], &dataSize, 4);
+		for (uint32_t y = 0; y < height; y++)
+			for (uint32_t x = 0; x < width; x++)
+			{
+				const unsigned char* src = &rgba[((height - 1 - y) * width + x) * 4];
+				unsigned char* dst = &bmp[54 + y * rowSize + x * 3];
+				dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0];
+			}
+
+		if (FILE* file = fopen(path, "wb"))
+		{
+			fwrite(bmp.data(), 1, bmp.size(), file);
+			fclose(file);
+			WF_INFO("Screenshot written: {0}", path);
+		}
+	}
+
+} // namespace Waffle
+
 namespace Waffle {
 
 	RuntimeLayer::RuntimeLayer()
@@ -26,7 +72,7 @@ namespace Waffle {
 
 		// Parsed once per process (WaffleRuntimeApp already asked for it) - gravity, scene list, start scene.
 		const RuntimeProjectConfig& config = GetRuntimeProjectConfig();
-		m_Gravity = config.GravityY;
+		m_Gravity = config.Gravity;
 
 		for (const auto& path : config.Scenes)
 		{
@@ -119,6 +165,7 @@ namespace Waffle {
 		uint32_t width = Application::Get().GetWindow().GetWidth();
 		uint32_t height = Application::Get().GetWindow().GetHeight();
 		if (width == 0 || height == 0) return;
+		m_FrameCount++;
 
 		CommandBuffer* cmd = Renderer::GetCommandBuffer();
 
@@ -145,6 +192,25 @@ namespace Waffle {
 
 			int pendingScene = m_Scene->OnUpdateRuntime(ts);
 			cmd->EndRenderPass();
+
+			// Screenshot: WAFFLE_DUMP_FRAME=<n> writes frame<n>.bmp on the nth rendered frame.
+			// Useful for headless visual checks of scenes that have no script-driven quit.
+			if (const char* dumpAt = std::getenv("WAFFLE_DUMP_FRAME"))
+			{
+				static int dumpAtFrame = atoi(dumpAt);
+				if (dumpAtFrame >= 0 && (int)m_FrameCount == dumpAtFrame)
+				{
+					m_Framebuffer->Bind();
+					std::vector<unsigned char> pixels(width * height * 4);
+					glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+					m_Framebuffer->Unbind();
+
+					char name[64];
+					snprintf(name, sizeof(name), "frame%u.bmp", m_FrameCount);
+					WriteBMP(name, pixels.data(), width, height);
+					dumpAtFrame = -1; // once
+				}
+			}
 
 			// Deferred Quit: tearing the scene down inside a click callback corrupts the registry, so run after the frame.
 			if (CSharpScriptEngine::IsQuitRequested())

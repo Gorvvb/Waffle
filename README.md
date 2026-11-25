@@ -28,6 +28,7 @@ Linux (X11, x64):
 ## Features
 
 - 2D batch rendering with post-processing
+- 3D mesh rendering (OBJ import) with Blinn-Phong lighting - directional, point, and spot lights
 - OpenGL and Vulkan rendering backends, switchable at launch from the editor's Stats panel (remembered) or project file; games inherit the editor's choice
 - Animation and spritesheet systems with a spritesheet and animation editor
 - Tilemaps with palette painting and merged colliders
@@ -36,9 +37,11 @@ Linux (X11, x64):
 - Background script compilation (play mode no longer blocks on the compiler)
 - Entity Component System (ECS) with C# scripting on an embedded .NET runtime
 - Box2D physics with triggers and render interpolation
+- Jolt 3D physics: rigidbodies, primitive colliders, triggers, collision events, and raycasts
 - Audio, input, and controller support
 - Multithreaded job system and event queue
 - Integrated editor with scene hierarchy, content browser, and asset tools
+- Blank 2D and Blank 3D project templates in the Hub
 - One-click export of standalone games (ships a self-contained .NET runtime - players need nothing installed)
 
 ## Building

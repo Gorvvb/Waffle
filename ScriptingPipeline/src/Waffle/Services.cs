@@ -99,6 +99,39 @@ public static unsafe class Physics2D
     }
 }
 
+/// <summary>Raycast hit against the Jolt 3D world.</summary>
+public readonly struct Raycast3DResult
+{
+    public readonly Entity Entity;
+    public readonly Vector3 Point;
+    public readonly Vector3 Normal;
+
+    internal Raycast3DResult(Entity entity, Vector3 point, Vector3 normal)
+    {
+        Entity = entity;
+        Point = point;
+        Normal = normal;
+    }
+}
+
+/// <summary>Queries against the Jolt 3D world (world-space, no source entity).</summary>
+public static unsafe class Physics3D
+{
+    /// <summary>Closest-hit raycast in world space; false when nothing was hit within <paramref name="distance"/>.</summary>
+    public static bool Raycast(Vector3 origin, Vector3 direction, float distance, out Raycast3DResult hit)
+    {
+        int hitEntity = -1;
+        float hx = 0, hy = 0, hz = 0, nx = 0, ny = 0, nz = 0;
+        int result = NativeApi.Raycast3D(origin.X, origin.Y, origin.Z,
+            direction.X, direction.Y, direction.Z, distance,
+            &hitEntity, &hx, &hy, &hz, &nx, &ny, &nz);
+        hit = new Raycast3DResult(
+            hitEntity >= 0 ? new Entity((uint)hitEntity) : Entity.None,
+            new Vector3(hx, hy, hz), new Vector3(nx, ny, nz));
+        return result != 0;
+    }
+}
+
 /// <summary>Scene queries: find entities by name, spawn, enumerate.</summary>
 public static unsafe class Scene
 {

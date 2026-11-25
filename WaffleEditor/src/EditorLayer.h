@@ -11,8 +11,6 @@
 #include "Waffle/Renderer/PostProcessing.h"
 #include "Waffle/Core/UUID.h"
 
-struct ImVec2;
-
 namespace Waffle {
 
 	class EditorLayer : public Layer
@@ -27,6 +25,7 @@ namespace Waffle {
 		virtual void OnImGuiRender() override;
 		void OnEvent(Event& e) override;
 	private:
+		bool OnkeyPressed(KeyPressedEvent& e);
 		bool OnMouseButtonPressed(MouseButtonPressedEvent& e);
 		bool OnWindowDrop(WindowDropEvent& e);
 
@@ -71,13 +70,6 @@ namespace Waffle {
 		void ExitColliderEditMode() { m_ColliderEditMode = false; }
 
 		void UI_Toolbar();
-		void UI_WorkspaceToolbar();
-		void UI_Statusbar();
-		void UI_CommandPalette();
-		void HandleShortcuts();
-		void ResetWorkspaceLayout(unsigned int dockspaceID, const ImVec2& size);
-		void FocusSelection();
-		void ApplyHistory(bool redo);
 		void UI_AIDebugger();
 		void SwitchRenderBackend(const std::string& backend);
 		void UI_GizmoToolbar();
@@ -91,7 +83,7 @@ namespace Waffle {
 		// Tile painting state: 0 = off, 1 = paint, 2 = erase.
 		int m_TilePaintMode = 0;
 		int m_TilePaletteIndex = -1;
-		bool m_ShowTilePalette = false;
+		bool m_ShowTilePalette = true;
 
 	private:
 
@@ -149,7 +141,7 @@ namespace Waffle {
 		std::vector<std::filesystem::path> m_SceneList;
 
 		// Project settings
-		float       m_ProjectGravity = -9.8f;
+		glm::vec3  m_ProjectGravity = { 0.0f, -9.8f, 0.0f }; // 2D physics uses the Y component
 		bool        m_ShowProjectTab = false;
 		std::string m_ProjectName;
 		std::filesystem::path m_ProjectPath;
@@ -173,17 +165,18 @@ namespace Waffle {
 		AnimationEditorPanel m_AnimationEditorPanel;
 		SpritesheetEditorPanel m_SpritesheetEditorPanel;
 		bool                m_ShowAIDebugger = false;
-		bool                m_ShowAnimationEditor = false;
-		bool                m_ShowSpritesheetEditor = false;
-		bool                m_ShowSettingsPanel = false;
-		bool                m_ShowStats = false;
-		bool                m_ResetLayout = false;
-		bool                m_ShowCommandPalette = false;
-		bool                m_FocusCommandSearch = false;
-		char                m_CommandSearch[128] = "";
-		int                 m_CommandSelection = 0;
+		bool                m_ShowAnimationEditor = true;
+		bool                m_ShowSpritesheetEditor = true;
+		bool                m_ShowSettingsPanel = true;
 
 		float m_fps = 0.0f;
 
+		// Toolbar icons
+		Ref<Texture2D> m_IconPlay, m_IconStop, m_IconPause, m_IconStep;
+		Ref<Texture2D> m_IconPauseInactive, m_IconStepInactive;
+
+		// Gizmo icons
+		Ref<Texture2D> m_IconNoGizmo, m_IconTransformGizmo, m_IconRotationGizmo, m_IconScaleGizmo;
+		Ref<Texture2D> m_IconNoGizmoActive, m_IconTransformGizmoActive, m_IconRotationGizmoActive, m_IconScaleGizmoActive;
 	};
 }

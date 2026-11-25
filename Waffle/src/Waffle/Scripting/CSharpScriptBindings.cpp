@@ -21,6 +21,16 @@
 #include <box2d/b2_world.h>
 #include <box2d/b2_world_callbacks.h>
 #include <box2d/b2_contact.h>
+
+// Jolt 3D physics (same settings defines as Scene.cpp - mirrored in Waffle/premake5.lua).
+#include <Jolt/Jolt.h>
+
+JPH_SUPPRESS_WARNINGS
+
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+
 #include <imgui.h>
 
 #include <cctype>
@@ -1059,6 +1069,172 @@ namespace Waffle {
 			return count;
 		}
 
+		// Physics 3D (Jolt)
+
+		// Resolves the Jolt BodyID for a scripted entity; false when scripting/physics is not live.
+		static bool GetPhysics3DBodyID(uint32_t entityId, JPH::BodyID& outBodyID)
+		{
+			Scene* scene = ActiveScene();
+			if (!scene || !scene->GetPhysics3DWorld())
+				return false;
+
+			Entity entity = GetEntity(entityId);
+			if (!entity || !entity.HasComponent<Rigidbody3DComponent>())
+				return false;
+
+			void* runtimeBody = entity.GetComponent<Rigidbody3DComponent>().RuntimeBody;
+			if (!runtimeBody)
+				return false;
+
+			outBodyID = JPH::BodyID((uint32_t)(uintptr_t)runtimeBody);
+			return true;
+		}
+
+		// Mutations go through the BodyInterface (it handles activation + thread-safe body access).
+		void WF_SetLinearVelocity3D(uint32_t entityId, float vx, float vy, float vz)
+		{
+			Scene* scene = ActiveScene();
+			JPH::BodyID bodyID;
+			if (!scene || !GetPhysics3DBodyID(entityId, bodyID))
+				return;
+			JPH::BodyInterface& bi = scene->GetPhysics3DWorld()->GetBodyInterface();
+			bi.ActivateBody(bodyID);
+			bi.SetLinearVelocity(bodyID, JPH::Vec3(vx, vy, vz));
+		}
+
+		void WF_GetLinearVelocity3D(uint32_t entityId, float* outVx, float* outVy, float* outVz)
+		{
+			Scene* scene = ActiveScene();
+			JPH::BodyID bodyID;
+			if (!scene || !GetPhysics3DBodyID(entityId, bodyID))
+			{
+				*outVx = 0; *outVy = 0; *outVz = 0;
+				return;
+			}
+			JPH::Vec3 velocity = scene->GetPhysics3DWorld()->GetBodyInterface().GetLinearVelocity(bodyID);
+			*outVx = velocity.GetX();
+			*outVy = velocity.GetY();
+			*outVz = velocity.GetZ();
+		}
+
+		void WF_AddForce3D(uint32_t entityId, float fx, float fy, float fz)
+		{
+			Scene* scene = ActiveScene();
+			JPH::BodyID bodyID;
+			if (!scene || !GetPhysics3DBodyID(entityId, bodyID))
+				return;
+			scene->GetPhysics3DWorld()->GetBodyInterface().AddForce(bodyID, JPH::Vec3(fx, fy, fz));
+		}
+
+		void WF_AddImpulse3D(uint32_t entityId, float ix, float iy, float iz)
+		{
+			Scene* scene = ActiveScene();
+			JPH::BodyID bodyID;
+			if (!scene || !GetPhysics3DBodyID(entityId, bodyID))
+				return;
+			scene->GetPhysics3DWorld()->GetBodyInterface().AddImpulse(bodyID, JPH::Vec3(ix, iy, iz));
+		}
+
+		void WF_AddTorque3D(uint32_t entityId, float tx, float ty, float tz)
+		{
+			Scene* scene = ActiveScene();
+			JPH::BodyID bodyID;
+			if (!scene || !GetPhysics3DBodyID(entityId, bodyID))
+				return;
+			scene->GetPhysics3DWorld()->GetBodyInterface().AddTorque(bodyID, JPH::Vec3(tx, ty, tz));
+		}
+
+		void WF_SetAngularVelocity3D(uint32_t entityId, float wx, float wy, float wz)
+		{
+			Scene* scene = ActiveScene();
+			JPH::BodyID bodyID;
+			if (!scene || !GetPhysics3DBodyID(entityId, bodyID))
+				return;
+			JPH::BodyInterface& bi = scene->GetPhysics3DWorld()->GetBodyInterface();
+			bi.ActivateBody(bodyID);
+			bi.SetAngularVelocity(bodyID, JPH::Vec3(wx, wy, wz));
+		}
+
+		void WF_GetAngularVelocity3D(uint32_t entityId, float* outWx, float* outWy, float* outWz)
+		{
+			Scene* scene = ActiveScene();
+			JPH::BodyID bodyID;
+			if (!scene || !GetPhysics3DBodyID(entityId, bodyID))
+			{
+				*outWx = 0; *outWy = 0; *outWz = 0;
+				return;
+			}
+			JPH::Vec3 velocity = scene->GetPhysics3DWorld()->GetBodyInterface().GetAngularVelocity(bodyID);
+			*outWx = velocity.GetX();
+			*outWy = velocity.GetY();
+			*outWz = velocity.GetZ();
+		}
+
+		void WF_SetBodyType3D(uint32_t entityId, int type)
+		{
+			Entity entity = GetEntity(entityId);
+			if (!entity || !entity.HasComponent<Rigidbody3DComponent>())
+				return;
+
+			auto& rb3d = entity.GetComponent<Rigidbody3DComponent>();
+
+			// Managed order: 0 static, 1 kinematic, 2 dynamic (see Core.cs BodyType).
+			// The component enum's member order differs, so map explicitly.
+			if (type == 1) rb3d.Type = Rigidbody3DComponent::BodyType::Kinematic;
+			else if (type == 2) rb3d.Type = Rigidbody3DComponent::BodyType::Dynamic;
+			else rb3d.Type = Rigidbody3DComponent::BodyType::Static;
+
+			Scene* scene = ActiveScene();
+			JPH::BodyID bodyID;
+			if (!scene || !GetPhysics3DBodyID(entityId, bodyID))
+				return;
+
+			// Managed order: 0 static, 1 kinematic, 2 dynamic (see Rigidbody2D's SetRigidBodyType).
+			JPH::EMotionType motionType = JPH::EMotionType::Dynamic;
+			if (type == 0) motionType = JPH::EMotionType::Static;
+			else if (type == 1) motionType = JPH::EMotionType::Kinematic;
+
+			JPH::BodyInterface& bi = scene->GetPhysics3DWorld()->GetBodyInterface();
+			bi.SetMotionType(bodyID, motionType,
+				(motionType == JPH::EMotionType::Dynamic) ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+		}
+
+		int WF_GetBodyType3D(uint32_t entityId)
+		{
+			Scene* scene = ActiveScene();
+			JPH::BodyID bodyID;
+			if (!scene || !GetPhysics3DBodyID(entityId, bodyID))
+				return 0;
+			JPH::EMotionType motionType = scene->GetPhysics3DWorld()->GetBodyInterface().GetMotionType(bodyID);
+			if (motionType == JPH::EMotionType::Static) return 0;
+			if (motionType == JPH::EMotionType::Kinematic) return 1;
+			return 2;
+		}
+
+		int WF_Raycast3D(float ox, float oy, float oz, float dx, float dy, float dz, float maxDistance,
+			int32_t* outEntityId, float* outHitX, float* outHitY, float* outHitZ,
+			float* outNormalX, float* outNormalY, float* outNormalZ)
+		{
+			*outEntityId = -1;
+			*outHitX = 0; *outHitY = 0; *outHitZ = 0;
+			*outNormalX = 0; *outNormalY = 0; *outNormalZ = 0;
+
+			Scene* scene = ActiveScene();
+			if (!scene)
+				return 0;
+
+			glm::vec3 hitPoint, hitNormal;
+			uint32_t hitEntity = std::numeric_limits<uint32_t>::max();
+			if (!scene->Physics3DRaycast({ ox, oy, oz }, { dx, dy, dz }, maxDistance, hitEntity, hitPoint, hitNormal))
+				return 0;
+
+			if (hitEntity != std::numeric_limits<uint32_t>::max())
+				*outEntityId = (int32_t)hitEntity;
+			*outHitX = hitPoint.x; *outHitY = hitPoint.y; *outHitZ = hitPoint.z;
+			*outNormalX = hitNormal.x; *outNormalY = hitNormal.y; *outNormalZ = hitNormal.z;
+			return 1;
+		}
+
 		// Visual
 
 		void WF_SetColor(uint32_t entityId, float r, float g, float b, float a)
@@ -1070,6 +1246,8 @@ namespace Waffle {
 				entity.GetComponent<SpriteRendererComponent>().Color = { r, g, b, a };
 			else if (entity.HasComponent<CircleRendererComponent>())
 				entity.GetComponent<CircleRendererComponent>().Color = { r, g, b, a };
+			else if (entity.HasComponent<MeshRendererComponent>())
+				entity.GetComponent<MeshRendererComponent>().Color = { r, g, b, a };
 		}
 
 		void WF_GetColor(uint32_t entityId, float* outR, float* outG, float* outB, float* outA)
@@ -1082,6 +1260,8 @@ namespace Waffle {
 					c = entity.GetComponent<SpriteRendererComponent>().Color;
 				else if (entity.HasComponent<CircleRendererComponent>())
 					c = entity.GetComponent<CircleRendererComponent>().Color;
+				else if (entity.HasComponent<MeshRendererComponent>())
+					c = entity.GetComponent<MeshRendererComponent>().Color;
 			}
 			*outR = c.r; *outG = c.g; *outB = c.b; *outA = c.a;
 		}
@@ -1095,6 +1275,8 @@ namespace Waffle {
 				entity.GetComponent<SpriteRendererComponent>().Color.a = a;
 			else if (entity.HasComponent<CircleRendererComponent>())
 				entity.GetComponent<CircleRendererComponent>().Color.a = a;
+			else if (entity.HasComponent<MeshRendererComponent>())
+				entity.GetComponent<MeshRendererComponent>().Color.a = a;
 		}
 
 		void WF_SetTexture(uint32_t entityId, const char* pathUtf8)
@@ -1411,6 +1593,18 @@ namespace Waffle {
 		fns.ParticleAliveCount = &WF_ParticleAliveCount;
 		fns.GetRenderBackend = &WF_GetRenderBackend;
 		fns.SetRenderBackend = &WF_SetRenderBackend;
+
+		// Physics 3D (Jolt)
+		fns.SetLinearVelocity3D = &WF_SetLinearVelocity3D;
+		fns.GetLinearVelocity3D = &WF_GetLinearVelocity3D;
+		fns.AddForce3D = &WF_AddForce3D;
+		fns.AddImpulse3D = &WF_AddImpulse3D;
+		fns.AddTorque3D = &WF_AddTorque3D;
+		fns.SetAngularVelocity3D = &WF_SetAngularVelocity3D;
+		fns.GetAngularVelocity3D = &WF_GetAngularVelocity3D;
+		fns.SetBodyType3D = &WF_SetBodyType3D;
+		fns.GetBodyType3D = &WF_GetBodyType3D;
+		fns.Raycast3D = &WF_Raycast3D;
 		fns.StopAnimation = &WF_StopAnimation;
 		fns.PauseAnimation = &WF_PauseAnimation;
 		fns.SetAnimationFrame = &WF_SetAnimationFrame;

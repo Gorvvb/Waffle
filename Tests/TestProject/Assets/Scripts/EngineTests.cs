@@ -154,6 +154,27 @@ public class EngineTests : WaffleBehaviour
         PersistentData.Set("runs", PersistentData.Get<int>("runs") + 1);
         Expect(PersistentData.Get<int>("runs") >= 1, "persistent data: survives between reads");
 
+        // --- Physics 3D (Jolt) ----------------------------------------------------------
+        Entity floor = Scene.FindByName("3D Floor");
+        Entity fallingBox = Scene.FindByName("3D Falling Box");
+        if (floor.IsValid && fallingBox.IsValid)
+        {
+            // Closest-hit raycast down from above must land on the floor (origin offset in X/Z
+            // so the ray cannot hit the falling box, which shares the X=0/Z=0 column).
+            bool rayHit = Physics3D.Raycast(new Vector3(5.0f, 10.0f, 5.0f), new Vector3(0.0f, -1.0f, 0.0f),
+                50.0f, out Raycast3DResult hit);
+            Expect(rayHit && hit.Entity == floor, "physics3d: raycast hits the floor");
+
+            // The box starts at y=6, falls under gravity and settles on the floor top (y = -5).
+            yield return new WaitForSeconds(2.0f);
+            Transform2D boxTransform = fallingBox.Get<Transform2D>();
+            Expect(boxTransform.Position.Y < 0.0f, "physics3d: falling box settles on the floor");
+        }
+        else
+        {
+            Expect(false, "physics3d: scene entities missing");
+        }
+
         // --- Summary ------------------------------------------------------------------
         Log.Info($"ENGINE TESTS: {s_Passes} passed, {s_Failures} failed");
         Log.Info(s_Failures == 0 ? "ENGINE TESTS RESULT: ALL PASS" : "ENGINE TESTS RESULT: FAILURES");

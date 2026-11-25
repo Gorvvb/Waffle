@@ -57,7 +57,10 @@ namespace Waffle {
 	class VulkanIndexBuffer : public IndexBuffer
 	{
 	public:
+		// Static (initial data uploaded once)
 		VulkanIndexBuffer(uint32_t* indices, uint32_t count);
+		// Dynamic (capacity-only - writable each frame, ring-sliced like VulkanVertexBuffer)
+		explicit VulkanIndexBuffer(uint32_t count);
 		virtual ~VulkanIndexBuffer();
 
 		// Owns raw Vulkan handles - copying would double-destroy them.
@@ -68,13 +71,24 @@ namespace Waffle {
 		virtual void Unbind() const override;
 
 		virtual uint32_t GetCount() const override { return m_Count; }
+		virtual void SetData(const void* data, uint32_t size) override;
 
 		VkBuffer GetVulkanBuffer() const { return m_Buffer; }
+		// Offset of the slice the LAST SetData wrote (0 for static buffers).
+		VkDeviceSize GetCurrentOffset() const { return m_CurrentOffset; }
 
 	private:
 		VkBuffer      m_Buffer     = VK_NULL_HANDLE;
 		VmaAllocation m_Allocation = VK_NULL_HANDLE;
 		uint32_t      m_Count      = 0;
+		bool          m_HostVisible = false;
+		void*         m_MappedPtr  = nullptr;
+
+		// Ring layout (dynamic buffers only)
+		static constexpr uint32_t kSliceCount = 8;
+		VkDeviceSize   m_SliceStride   = 0;
+		uint32_t       m_NextSlice     = 0;
+		VkDeviceSize   m_CurrentOffset = 0;
 	};
 
 }

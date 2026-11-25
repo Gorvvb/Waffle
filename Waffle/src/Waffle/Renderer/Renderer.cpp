@@ -3,6 +3,7 @@
 
 #include "RendererAPI.h"
 #include "Renderer2D.h"
+#include "Renderer3D.h"
 #include "PostProcessing.h"
 
 namespace Waffle {
@@ -16,12 +17,14 @@ namespace Waffle {
 		s_CommandBuffer = CommandBuffer::Create();
 
 		Renderer2D::Init();
+		Renderer3D::Init();
 	}
 
 	void Renderer::Shutdown()
 	{
 		// Release GPU objects while the graphics context is still alive.
 		Renderer2D::Shutdown();
+		Renderer3D::Shutdown();
 		PostProcessing::Shutdown();
 
 		Font::ClearCache();

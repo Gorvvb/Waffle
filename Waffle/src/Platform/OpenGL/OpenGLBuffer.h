@@ -34,6 +34,8 @@ namespace Waffle {
 		uint32_t m_Count;
 	public:
 		OpenGLIndexBuffer(uint32_t* indecies, uint32_t count);
+		// Dynamic: capacity-only allocation, filled via SetData.
+		explicit OpenGLIndexBuffer(uint32_t count);
 		virtual ~OpenGLIndexBuffer();
 
 		// Owns a raw GL handle - copying would double-delete it.
@@ -44,5 +46,6 @@ namespace Waffle {
 		virtual void Unbind() const override;
 
 		virtual uint32_t GetCount() const { return m_Count; }
+		virtual void SetData(const void* data, uint32_t size) override;
 	};
 }

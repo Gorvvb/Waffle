@@ -1,6 +1,5 @@
 #include "wfpch.h"
 #include "ContentBrowserPanel.h"
-#include "../EditorTheme.h"
 #include "Waffle/Core/PlatformDetection.h"
 #include "Waffle/Utils/PlatformUtils.h"
 #include "Waffle/Scene/Scene.h"
@@ -11,8 +10,6 @@
 #include <imgui/imgui.h>
 #include <yaml-cpp/yaml.h>
 #include <fstream>
-#include <algorithm>
-#include <cctype>
 #include "Waffle/ImGui/ImGuiLayer.h"
 #include <glm/glm.hpp>
 #include <stb_image/stb_image.h>
@@ -20,25 +17,6 @@
 namespace Waffle {
 
 	std::filesystem::path g_AssetPath = "Assets";
-
-	static std::string BrowserLowercase(std::string value)
-	{
-		std::transform(value.begin(), value.end(), value.begin(),
-			[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		return value;
-	}
-
-	static const char* BrowserAssetType(const std::string& extension, bool directory)
-	{
-		if (directory) return "Folder";
-		if (extension == ".waffle") return "Scene";
-		if (extension == ".prefab") return "Prefab";
-		if (extension == ".png" || extension == ".jpg" || extension == ".jpeg") return "Texture";
-		if (extension == ".cs" || extension == ".h" || extension == ".cpp") return "Script";
-		if (extension == ".glsl") return "Shader";
-		if (extension == ".wav" || extension == ".ogg" || extension == ".mp3") return "Audio";
-		return "File";
-	}
 
 	// Template for Create > Shader: must match 2DQuadShader.glsl (vertex inputs, Camera UBO, u_Textures array).
 	static const char* k_NewShaderTemplate = R"(//--------------------------
@@ -158,143 +136,14 @@ void main()
 	{
 		m_DirectoryIcon = Texture2D::Create("Resources/Icons/ContentBrowser/DirectoryIcon.png", TextureFilter::Linear);
 		m_FileIcon = Texture2D::Create("Resources/Icons/ContentBrowser/FileIcon.png", TextureFilter::Linear);
-		m_DirectoryHistory.push_back(m_CurrentDirectory);
 	}
 
 	void ContentBrowserPanel::SetAssetDirectory(const std::filesystem::path& path)
 	{
-		g_AssetPath = path.lexically_normal();
+		g_AssetPath = path;
 		m_CurrentDirectory = g_AssetPath;
-		m_DirectoryHistory = { m_CurrentDirectory };
-		m_HistoryIndex = 0;
-		m_BrowserEntries.clear();
-		m_BrowserEntriesDir.clear();
-		m_SelectedItem.clear();
-		m_SearchBuffer[0] = '\0';
-		m_TypeFilter = 0;
-		m_BrowserError.clear();
-		m_OperationError.clear();
-		m_ShowSpritesheetViewer = false;
-		m_SpritesheetTexture = nullptr;
-		m_SpritesheetSubTextures.clear();
-		m_SpritesheetRegions.clear();
-		m_SpritesheetGroups.clear();
 		// Thumbnail cache is keyed by absolute path: clear on project switch or stale entries linger.
 		m_TextureCache.clear();
-	}
-
-	bool ContentBrowserPanel::NavigateTo(const std::filesystem::path& path, bool addToHistory)
-	{
-		const auto destination = path.lexically_normal();
-		std::error_code ec;
-		const auto assetRoot = std::filesystem::weakly_canonical(g_AssetPath, ec);
-		if (ec)
-		{
-			m_OperationError = "Cannot resolve the asset folder: " + ec.message();
-			return false;
-		}
-		const auto resolvedDestination = std::filesystem::weakly_canonical(destination, ec);
-		const auto relativeDestination = resolvedDestination.lexically_relative(assetRoot);
-		if (ec || relativeDestination.empty() || relativeDestination.is_absolute()
-			|| (!relativeDestination.empty() && *relativeDestination.begin() == ".."))
-		{
-			m_OperationError = "Choose a folder inside this project's Assets directory.";
-			return false;
-		}
-		if (!std::filesystem::is_directory(destination, ec))
-		{
-			m_OperationError = "Cannot open folder: " + (ec ? ec.message() : "the folder no longer exists.");
-			return false;
-		}
-		if (destination == m_CurrentDirectory)
-			return true;
-		if (addToHistory)
-		{
-			m_DirectoryHistory.resize(m_HistoryIndex + 1);
-			m_DirectoryHistory.push_back(destination);
-			m_HistoryIndex = m_DirectoryHistory.size() - 1;
-		}
-		m_CurrentDirectory = destination;
-		m_BrowserEntriesDir.clear();
-		m_SelectedItem.clear();
-		m_OperationError.clear();
-		return true;
-	}
-
-	void ContentBrowserPanel::RefreshEntries()
-	{
-		const auto now = std::chrono::steady_clock::now();
-		if (m_BrowserEntriesDir == m_CurrentDirectory
-			&& now - m_BrowserEntriesRefreshed < std::chrono::milliseconds(500))
-			return;
-		m_BrowserEntriesDir = m_CurrentDirectory;
-		m_BrowserEntriesRefreshed = now;
-		m_BrowserEntries.clear();
-		m_BrowserError.clear();
-		std::error_code ec;
-		std::filesystem::directory_iterator iterator(m_CurrentDirectory, ec), end;
-		if (ec)
-		{
-			m_BrowserError = "Cannot read this folder: " + ec.message();
-			return;
-		}
-		while (iterator != end)
-		{
-			BrowserEntry entry;
-			entry.Path = iterator->path();
-			entry.Name = entry.Path.filename().string();
-			entry.SearchName = BrowserLowercase(entry.Name);
-			entry.Extension = BrowserLowercase(entry.Path.extension().string());
-			entry.IsDirectory = iterator->is_directory(ec);
-			if (!ec && !entry.Name.empty() && entry.Name.front() != '.'
-				&& (entry.IsDirectory || (entry.Extension != ".wfp" && entry.Extension != ".wfk"
-					&& entry.Extension != ".ini" && entry.Extension != ".log" && entry.Extension != ".yaml"
-					&& entry.Extension != ".yml" && entry.Extension != ".spritesheet")))
-				m_BrowserEntries.push_back(std::move(entry));
-			ec.clear();
-			iterator.increment(ec);
-			if (ec)
-			{
-				m_BrowserError = "Some assets could not be read: " + ec.message();
-				break;
-			}
-		}
-		std::sort(m_BrowserEntries.begin(), m_BrowserEntries.end(), [](const BrowserEntry& a, const BrowserEntry& b)
-		{
-			if (a.IsDirectory != b.IsDirectory) return a.IsDirectory;
-			if (a.SearchName != b.SearchName) return a.SearchName < b.SearchName;
-			return a.Name < b.Name;
-		});
-	}
-
-	void ContentBrowserPanel::SaveEntityAsPrefab(UUID entityID, const std::filesystem::path& directory)
-	{
-		if (!m_SceneContext) return;
-		Entity entity = m_SceneContext->GetEntityByUUID(entityID);
-		if (!entity) return;
-		try
-		{
-			std::string name = entity.GetComponent<TagComponent>().Tag;
-			if (name.empty()) name = "Entity";
-			for (char& c : name)
-				if (std::string("<>:\"/\\|?*").find(c) != std::string::npos || static_cast<unsigned char>(c) < 32) c = '_';
-			auto path = directory / (name + ".prefab");
-			int counter = 1;
-			while (std::filesystem::exists(path))
-				path = directory / (name + std::to_string(counter++) + ".prefab");
-			if (!SceneSerializer::SerializeEntityToPrefab(entity, path.string()))
-			{
-				m_OperationError = "Cannot write the prefab to this folder.";
-				return;
-			}
-			m_BrowserEntriesDir.clear();
-			m_OperationError.clear();
-			WF_CORE_INFO("Saved entity '{0}' to prefab '{1}'", name, path.string());
-		}
-		catch (const std::exception& error)
-		{
-			m_OperationError = "Cannot create prefab: " + std::string(error.what());
-		}
 	}
 
 	// 1x1 solid-color thumbnail for color-only prefabs, cached per quantized RGBA.
@@ -401,7 +250,7 @@ void main()
 				src[i + 3] = (uint8_t)(src[i + 3] * color.a);
 			}
 
-			result = Texture2D::Create((uint32_t)sw, (uint32_t)sh);
+			result = Texture2D::Create((uint32_t)tw, (uint32_t)th);
 			if (result)
 				result->SetData(src.data(), (uint32_t)src.size());
 		}
@@ -421,11 +270,6 @@ void main()
 	void ContentBrowserPanel::OpenSpritesheetViewer(const std::filesystem::path& path)
 	{
 		m_SelectedSpritesheetPath = path;
-		m_ShowSpritesheetViewer = false;
-		m_SpritesheetSubTextures.clear();
-		m_SpritesheetRegions.clear();
-		m_SpritesheetGroups.clear();
-		m_SpritesheetTexture = nullptr;
 		try {
 			YAML::Node data = YAML::LoadFile(path.string());
 			std::string texName = data["Spritesheet"].as<std::string>("");
@@ -435,11 +279,6 @@ void main()
 			if (std::filesystem::exists(fullTexPath))
 			{
 				m_SpritesheetTexture = Texture2D::Create(fullTexPath.string(), TextureFilter::Nearest);
-				if (!m_SpritesheetTexture || m_SpritesheetTexture->GetWidth() == 0 || m_SpritesheetTexture->GetHeight() == 0)
-				{
-					m_OperationError = "Cannot preview sprites: the texture could not be loaded.";
-					return;
-				}
 				m_SpritesheetSubTextures.clear();
 				m_SpritesheetRegions.clear();
 				m_SpritesheetGroups.clear();
@@ -473,8 +312,8 @@ void main()
 				else
 				{
 					// Legacy grid format
-					m_SpritesheetCols = std::clamp(data["Columns"].as<int>(1), 1, 256);
-					m_SpritesheetRows = std::clamp(data["Rows"].as<int>(1), 1, 256);
+					m_SpritesheetCols = data["Columns"].as<int>(1);
+					m_SpritesheetRows = data["Rows"].as<int>(1);
 					float cellW = (float)m_SpritesheetTexture->GetWidth() / (float)m_SpritesheetCols;
 					float cellH = (float)m_SpritesheetTexture->GetHeight() / (float)m_SpritesheetRows;
 					int total = m_SpritesheetCols * m_SpritesheetRows;
@@ -506,143 +345,92 @@ void main()
 					}
 				}
 			}
-			else
-				m_OperationError = "Cannot preview sprites: the referenced texture is missing.";
-			m_ShowSpritesheetViewer = !m_SpritesheetSubTextures.empty();
-		} catch (const std::exception& error) {
-			m_OperationError = "Cannot preview sprites: " + std::string(error.what());
-		}
+			m_ShowSpritesheetViewer = true;
+		} catch (...) {}
 	}
 
 	void ContentBrowserPanel::OnImGuiRender()
 	{
-		if (!ImGui::Begin("Content Browser"))
+		ImGui::Begin("Content Browser");
+
+		// Header navigation bar
+		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 4.0f));
+		if (m_CurrentDirectory != g_AssetPath)
 		{
-			ImGui::End();
-			return;
+			if (ImGui::Button(" <- Back "))
+			{
+				m_CurrentDirectory = m_CurrentDirectory.parent_path();
+			}
+			ImGui::SameLine();
 		}
 
-		const bool browserFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-		const bool shortcutsAllowed = browserFocused && !ImGui::GetIO().WantTextInput
-			&& !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-		if (browserFocused && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F))
-			m_FocusSearch = true;
-
-		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 5.0f));
-		ImGui::BeginDisabled(m_HistoryIndex == 0);
-		const bool back = UI::GhostButton("<##Back", ImVec2(28, 0));
-		ImGui::EndDisabled();
-		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Back (Alt + Left)");
-		if ((back || (shortcutsAllowed && ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_LeftArrow)))
-			&& m_HistoryIndex > 0 && NavigateTo(m_DirectoryHistory[m_HistoryIndex - 1], false)) --m_HistoryIndex;
-		ImGui::SameLine(0, 4);
-		ImGui::BeginDisabled(m_HistoryIndex + 1 >= m_DirectoryHistory.size());
-		const bool forward = UI::GhostButton(">##Forward", ImVec2(28, 0));
-		ImGui::EndDisabled();
-		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Forward (Alt + Right)");
-		if ((forward || (shortcutsAllowed && ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_RightArrow)))
-			&& m_HistoryIndex + 1 < m_DirectoryHistory.size()
-			&& NavigateTo(m_DirectoryHistory[m_HistoryIndex + 1], false)) ++m_HistoryIndex;
-		ImGui::SameLine(0, 4);
-		ImGui::BeginDisabled(m_CurrentDirectory == g_AssetPath);
-		const bool up = UI::GhostButton("Up");
-		ImGui::EndDisabled();
-		if ((up || (shortcutsAllowed && ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_UpArrow)))
-			&& m_CurrentDirectory != g_AssetPath) NavigateTo(m_CurrentDirectory.parent_path());
-		ImGui::SameLine(0, 4);
-		if (UI::GhostButton("Refresh") || (shortcutsAllowed && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R)))
+		// Breadcrumb path relative to the project's Assets folder ("Assets/Scenes"), not the filesystem root.
+		std::string pathString;
 		{
-			m_BrowserEntriesDir.clear();
-			m_TextureCache.clear();
+			std::error_code ec;
+			std::filesystem::path rel = std::filesystem::relative(m_CurrentDirectory, g_AssetPath, ec);
+			if (!ec && (rel.empty() || rel == "."))
+			{
+				pathString = "Assets";
+			}
+			else if (!ec && !rel.empty() && rel.native()[0] != '.')
+			{
+				pathString = "Assets/" + rel.generic_string();
+			}
+			else
+			{
+				pathString = m_CurrentDirectory.string();
+			}
 		}
-		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Refresh assets and thumbnails (Ctrl + R)");
-		ImGui::SameLine(0, 8);
-		if (UI::AccentButton("+ New")) ImGui::OpenPopup("AssetActions");
-
-		// Every path segment is a button, including the project asset root.
-		const auto relativeDirectory = m_CurrentDirectory.lexically_relative(g_AssetPath);
-		auto breadcrumbPath = g_AssetPath;
-		if (UI::GhostButton("Assets##AssetRoot")) NavigateTo(g_AssetPath);
-		int breadcrumbID = 0;
-		for (const auto& part : relativeDirectory)
-		{
-			if (part == "." || part.empty()) continue;
-			breadcrumbPath /= part;
-			ImGui::SameLine(0, 5);
-			ImGui::TextDisabled("/");
-			ImGui::SameLine(0, 5);
-			ImGui::PushID(breadcrumbID++);
-			if (UI::GhostButton(part.string().c_str())) NavigateTo(breadcrumbPath);
-			ImGui::PopID();
-		}
-
-		const float width = ImGui::GetContentRegionAvail().x;
-		const bool wideToolbar = width >= 460.0f;
-		ImGui::SetNextItemWidth(wideToolbar ? width - 242.0f : -1.0f);
-		if (m_FocusSearch)
-		{
-			ImGui::SetKeyboardFocusHere();
-			m_FocusSearch = false;
-		}
-		if (ImGui::InputTextWithHint("##AssetSearch", "Search this folder... (Ctrl + F)", m_SearchBuffer, sizeof(m_SearchBuffer)))
-			m_SelectedItem.clear();
-		if (wideToolbar) ImGui::SameLine(0, 8);
-		ImGui::SetNextItemWidth(wideToolbar ? 132.0f : std::max(90.0f, width - 110.0f));
-		if (ImGui::Combo("##AssetType", &m_TypeFilter, "All assets\0Scenes\0Textures\0Prefabs\0Scripts\0Shaders\0Audio\0"))
-			m_SelectedItem.clear();
-		ImGui::SameLine(0, 8);
-		ImGui::SetNextItemWidth(94.0f);
-		ImGui::SliderFloat("##ThumbnailSize", &m_ThumbnailSize, 48.0f, 112.0f, "Size", ImGuiSliderFlags_NoInput);
-		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Thumbnail size");
+		ImGui::TextDisabled("Location: %s", pathString.c_str());
 		ImGui::PopStyleVar();
+
 		ImGui::Separator();
 
-		RefreshEntries();
-		if (!m_BrowserError.empty()) ImGui::TextWrapped("%s", m_BrowserError.c_str());
-		if (!m_OperationError.empty())
-		{
-			ImGui::TextColored(UI::Theme::DangerHover, "%s", m_OperationError.c_str());
-			if (UI::GhostButton("Dismiss##AssetError")) m_OperationError.clear();
-		}
+		static float padding = 16.0f;
+		static float thumbnailSize = 72.0f;
+		float cellSize = thumbnailSize + padding;
 
-		const float thumbnailSize = m_ThumbnailSize;
-		const float cellSize = thumbnailSize + 40.0f;
-		const int columnCount = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / cellSize));
-		const std::string search = BrowserLowercase(m_SearchBuffer);
-		const char* typeFilters[] = { "", "Scene", "Texture", "Prefab", "Script", "Shader", "Audio" };
+		float panelWidth = ImGui::GetContentRegionAvail().x;
+		int columnCount = (int)(panelWidth / cellSize);
+		if (columnCount < 1)
+			columnCount = 1;
+
+		ImGui::Columns(columnCount, 0, false);
+
 		uint32_t itemCount = 0;
-		std::filesystem::path pendingNavigation;
-		bool clickedAsset = false;
-		bool openAssetActions = false;
-		const bool hasSpriteViewer = m_ShowSpritesheetViewer && !m_SpritesheetSubTextures.empty() && m_SpritesheetTexture;
-		const float availableHeight = ImGui::GetContentRegionAvail().y;
-		const float footerHeight = ImGui::GetFrameHeightWithSpacing();
-		const float viewerHeight = hasSpriteViewer ? std::min(m_SpritesheetShowSheet ? 395.0f : 205.0f,
-			std::max(0.0f, availableHeight - footerHeight - 48.0f)) : 0.0f;
-		const bool showSpriteViewer = hasSpriteViewer && viewerHeight > 55.0f;
-		const float gridHeight = std::max(1.0f, availableHeight - (showSpriteViewer ? viewerHeight : 0.0f) - footerHeight);
-		// Keep navigation and filters in view while large folders scroll.
-		ImGui::BeginChild("##AssetScroll", ImVec2(0, gridHeight), false);
-		ImGui::Columns(columnCount, "##AssetGrid", false);
+		if (std::filesystem::exists(m_CurrentDirectory))
 		{
-			for (const auto& directoryEntry : m_BrowserEntries)
+			// Refresh the cached listing only on directory change or every 500 ms (per-frame iteration + stat was pure I/O waste).
+			if (m_BrowserEntriesDir != m_CurrentDirectory
+				|| std::chrono::steady_clock::now() - m_BrowserEntriesRefreshed > std::chrono::milliseconds(500))
+			{
+				m_BrowserEntries.clear();
+				for (auto& directoryEntry : std::filesystem::directory_iterator(m_CurrentDirectory))
+					m_BrowserEntries.push_back({ directoryEntry, directoryEntry.path(), directoryEntry.is_directory() });
+				m_BrowserEntriesDir = m_CurrentDirectory;
+				m_BrowserEntriesRefreshed = std::chrono::steady_clock::now();
+			}
+
+			for (auto& directoryEntry : m_BrowserEntries)
 			{
 				const auto& path = directoryEntry.Path;
-				const auto& ext = directoryEntry.Extension;
-				const auto& filenameString = directoryEntry.Name;
-				if (directoryEntry.SearchName.find(search) == std::string::npos) continue;
-				// Folders stay visible during type filtering, so navigation remains available.
-				if (!directoryEntry.IsDirectory && m_TypeFilter > 0
-					&& std::string(BrowserAssetType(ext, false)) != typeFilters[m_TypeFilter]) continue;
-				++itemCount;
-				auto relativePath = path.lexically_relative(g_AssetPath);
+				std::string ext = path.extension().string();
+				for (auto& c : ext) c = (char)tolower(c);
+				std::string fn = path.filename().string();
+
+				// Hide internal engine/project files (.wfp, .wfk, .ini, .log, .yaml, dotfiles); .spritesheet is metadata of its PNG, owned by the texture entry.
+				if (ext == ".wfp" || ext == ".wfk" || ext == ".ini" || ext == ".log" || ext == ".yaml" || ext == ".yml" || ext == ".spritesheet" || (!fn.empty() && fn[0] == '.'))
+					continue;
+
+				itemCount++;
+				auto relativePath = std::filesystem::relative(path, g_AssetPath);
+				std::string filenameString = relativePath.filename().string();
 
 				ImGui::PushID(filenameString.c_str());
 
 				Ref<Texture2D> icon = directoryEntry.IsDirectory ? m_DirectoryIcon : m_FileIcon;
-				const bool tileVisible = ImGui::IsRectVisible(ImVec2(std::max(24.0f, ImGui::GetColumnWidth() - 10.0f),
-					thumbnailSize + ImGui::GetTextLineHeight() * 3.0f + 24.0f));
-				if (!directoryEntry.IsDirectory && tileVisible)
+				if (!directoryEntry.IsDirectory)
 				{
 					if (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
 					{
@@ -657,9 +445,9 @@ void main()
 							// Always load thumbnails as Nearest - clear any stale Linear entry first
 							m_TextureCache.erase(pathStr);
 							Ref<Texture2D> loadedTex = Texture2D::Create(pathStr, TextureFilter::Nearest);
-							m_TextureCache[pathStr] = loadedTex ? loadedTex : m_FileIcon;
 							if (loadedTex)
 							{
+								m_TextureCache[pathStr] = loadedTex;
 								icon = loadedTex;
 							}
 						}
@@ -747,7 +535,7 @@ void main()
 				}
 
 				ImVec2 iconSize = { thumbnailSize, thumbnailSize };
-				if (icon && icon != m_DirectoryIcon && icon != m_FileIcon && icon->GetHeight() > 0)
+				if (icon && icon != m_DirectoryIcon && icon != m_FileIcon)
 				{
 					// Textures load with TextureFilter::Nearest already; the old per-frame SetFilter here stalled the whole Vulkan device.
 					float aspect = (float)icon->GetWidth() / (float)icon->GetHeight();
@@ -760,62 +548,57 @@ void main()
 					}
 				}
 
-				const bool isSelected = (m_SelectedItem == path);
-				ImGui::PushStyleColor(ImGuiCol_Button, isSelected ? UI::Theme::AccentWash : UI::Theme::Panel);
-				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, UI::Theme::PanelAlt);
-				ImGui::PushStyleColor(ImGuiCol_ButtonActive, UI::Theme::AccentWash);
-				ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
-				const float tileWidth = std::max(24.0f, ImGui::GetColumnWidth() - 10.0f);
-				const float tileHeight = thumbnailSize + ImGui::GetTextLineHeight() * 3.0f + 24.0f;
-				ImGui::Button("##AssetCard", ImVec2(tileWidth, tileHeight));
-				const bool cardHovered = ImGui::IsItemHovered();
-				const bool cardClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
-				const bool cardDoubleClicked = cardHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-				clickedAsset |= cardClicked;
-				const ImVec2 cardMin = ImGui::GetItemRectMin();
-				const ImVec2 cardMax = ImGui::GetItemRectMax();
-				ImDrawList* dl = ImGui::GetWindowDrawList();
-				if (isSelected)
-					dl->AddRect(cardMin, cardMax, UI::Theme::ToU32(UI::Theme::Accent), 6.0f);
-				const float imageScale = std::min(1.0f, std::max(1.0f, tileWidth - 16.0f) / std::max(1.0f, iconSize.x));
-				iconSize.x *= imageScale;
-				iconSize.y *= imageScale;
-				const ImVec2 imageMin(cardMin.x + (tileWidth - iconSize.x) * 0.5f,
-					cardMin.y + 8.0f + (thumbnailSize - iconSize.y) * 0.5f);
-				// Preserve nearest-neighbor sampling for pixel art thumbnails.
+				bool isSelected = (m_SelectedItem == path);
+				ImGui::PushStyleColor(ImGuiCol_Button, isSelected ? ImVec4{ 0.2f, 0.4f, 0.8f, 0.5f } : ImVec4{ 0, 0, 0, 0 });
+
+				// Thumbnails are pixel art: the ImGui Vulkan backend samples with its own Linear sampler unless a draw callback switches it - the texture's filter is ignored.
 				const bool isThumbnail = (icon && icon != m_DirectoryIcon && icon != m_FileIcon);
+				ImDrawList* dl = ImGui::GetWindowDrawList();
 				if (isThumbnail && ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest)
 					dl->AddCallback(ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest, nullptr);
-				if (icon)
-					dl->AddImage((ImTextureID)icon->GetImGuiTextureId(), imageMin,
-						ImVec2(imageMin.x + iconSize.x, imageMin.y + iconSize.y), { 0, 1 }, { 1, 0 });
+
+				ImGui::ImageButton("##", (ImTextureID)icon->GetImGuiTextureId(), iconSize, { 0, 1 }, { 1, 0 });
+
 				if (isThumbnail)
+				{
+					// Reset back to the default (Linear) sampler for everything drawn after this item.
 					dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
-				const ImVec4 textClip(cardMin.x + 7, cardMin.y + thumbnailSize + 12, cardMax.x - 7,
-					cardMin.y + thumbnailSize + 12 + ImGui::GetTextLineHeight() * 2);
-				dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(textClip.x, textClip.y),
-					UI::Theme::ToU32(UI::Theme::Text), filenameString.c_str(), nullptr,
-					std::max(1.0f, tileWidth - 14.0f), &textClip);
-				dl->AddText(ImVec2(cardMin.x + 7, cardMax.y - ImGui::GetTextLineHeight() - 5),
-					UI::Theme::ToU32(UI::Theme::TextDim), BrowserAssetType(ext, directoryEntry.IsDirectory));
-				ImGui::PopStyleVar();
-				ImGui::PopStyleColor(3);
-				if (cardHovered)
-					ImGui::SetTooltip("%s\n%s\nDouble-click to open", filenameString.c_str(),
-						BrowserAssetType(ext, directoryEntry.IsDirectory));
+				}
 
 				// Drop entity onto item icon to create prefab
 				if (ImGui::BeginDragDropTarget())
 				{
 					if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SCENE_HIERARCHY_ENTITY"))
 					{
-						if (payload->DataSize == sizeof(UUID))
-							SaveEntityAsPrefab(*(const UUID*)payload->Data, directoryEntry.IsDirectory ? path : m_CurrentDirectory);
+						UUID entityUUID = *(const UUID*)payload->Data;
+						if (m_SceneContext)
+						{
+							Entity entity = m_SceneContext->GetEntityByUUID(entityUUID);
+							if (entity)
+							{
+								std::string entityName = entity.GetComponent<TagComponent>().Tag;
+								if (entityName.empty()) entityName = "Entity";
+
+								std::filesystem::path prefabsDir = m_CurrentDirectory;
+								if (std::filesystem::exists(g_AssetPath / "Prefabs"))
+									prefabsDir = g_AssetPath / "Prefabs";
+
+								std::filesystem::path prefabPath = prefabsDir / (entityName + ".prefab");
+								int counter = 1;
+								while (std::filesystem::exists(prefabPath))
+								{
+									prefabPath = prefabsDir / (entityName + std::to_string(counter++) + ".prefab");
+								}
+
+								SceneSerializer::SerializeEntityToPrefab(entity, prefabPath.string());
+								WF_CORE_INFO("Saved entity '{0}' to prefab '{1}'", entityName, prefabPath.string());
+							}
+						}
 					}
 					ImGui::EndDragDropTarget();
 				}
 
-				if (cardClicked)
+				if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
 				{
 					m_SelectedItem = path;
 				}
@@ -826,7 +609,6 @@ void main()
 					const PathChar* itemPath = relativePath.c_str();
 					ImGui::SetDragDropPayload("CONTENT_BROWSER_ITEM", itemPath,
 						(std::char_traits<PathChar>::length(itemPath) + 1) * sizeof(PathChar), ImGuiCond_Once);
-					ImGui::TextUnformatted(filenameString.c_str());
 					ImGui::EndDragDropSource();
 				}
 
@@ -834,49 +616,30 @@ void main()
 				if (ImGui::BeginPopupContextItem())
 				{
 					m_SelectedItem = path;
-					if (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
-					{
-						if (ImGui::MenuItem("Edit sprites...", nullptr, false, static_cast<bool>(m_OpenSpritesheetEditorCallback)))
-						{
-							if (m_OpenSpritesheetEditorCallback) m_OpenSpritesheetEditorCallback(path);
-						}
-						auto sheetPath = path;
-						sheetPath.replace_extension(".spritesheet");
-						std::error_code sheetEc;
-						const bool hasSheet = std::filesystem::exists(sheetPath, sheetEc);
-						if (ImGui::MenuItem("Slice into a grid...", nullptr, false, !hasSheet && !sheetEc))
-						{
-							m_ItemToSlice = path;
-							m_ModalError.clear();
-							m_OpenSliceModal = true;
-						}
-						ImGui::Separator();
-					}
-					if (ImGui::MenuItem("Reveal in file manager")) PlatformUtils::RevealInFileManager(path);
-					if (ImGui::MenuItem("Rename", "F2"))
+					if (ImGui::MenuItem("Rename"))
 					{
 						m_ItemToRename = path;
 						memset(m_RenameItemBuffer, 0, sizeof(m_RenameItemBuffer));
 						std::snprintf(m_RenameItemBuffer, sizeof(m_RenameItemBuffer), "%s", path.filename().string().c_str());
-						m_ModalError.clear();
 						m_OpenRenameModal = true;
 					}
-					if (ImGui::MenuItem("Delete", "Delete"))
+					if (ImGui::MenuItem("Delete"))
 					{
 						m_ItemToDelete = path;
-						m_ModalError.clear();
 						m_OpenDeleteModal = true;
 					}
 					ImGui::EndPopup();
 				}
 
-				if (cardDoubleClicked)
+				ImGui::PopStyleColor();
+				if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
 				{
 					if (directoryEntry.IsDirectory)
 					{
-						pendingNavigation = path;
+						m_CurrentDirectory /= path.filename();
+						m_SelectedItem.clear();
 					}
-					else if (ext == ".waffle")
+					else if (path.extension() == ".waffle")
 					{
 						if (m_OpenSceneCallback)
 							m_OpenSceneCallback(path);
@@ -896,15 +659,16 @@ void main()
 						// Spritesheet data belongs to the texture: double-click opens its sprite viewer when metadata exists.
 						std::filesystem::path sheetPath = path;
 						sheetPath.replace_extension(".spritesheet");
-						std::error_code ec;
-						if (std::filesystem::exists(sheetPath, ec))
+						if (std::filesystem::exists(sheetPath))
 							OpenSpritesheetViewer(sheetPath);
 					}
-					else if (ext == ".cs" || ext == ".h" || ext == ".cpp" || ext == ".txt" || ext == ".glsl")
+					else if (path.extension() == ".cs" || path.extension() == ".h" || path.extension() == ".cpp" || path.extension() == ".txt" || ext == ".glsl")
 					{
 						PlatformUtils::OpenFileInEditor(path.string());
 					}
 				}
+
+				ImGui::TextWrapped("%s", filenameString.c_str());
 
 				ImGui::NextColumn();
 
@@ -914,188 +678,99 @@ void main()
 
 		ImGui::Columns(1);
 
-		if (!pendingNavigation.empty()) NavigateTo(pendingNavigation);
-		if (itemCount == 0)
-		{
-			ImGui::Spacing();
-			ImGui::TextColored(UI::Theme::TextDim, "%s", m_BrowserError.empty()
-				? (search.empty() && m_TypeFilter == 0 ? "This folder is ready for your assets." : "No matching assets.")
-				: "Assets are unavailable.");
-			ImGui::TextDisabled("%s", search.empty() && m_TypeFilter == 0
-				? "Use + New to create an asset, or drop an entity here to save a prefab."
-				: "Try a different name or reset the filters.");
-			if ((!search.empty() || m_TypeFilter != 0) && UI::GhostButton("Clear filters"))
-			{
-				m_SearchBuffer[0] = '\0';
-				m_TypeFilter = 0;
-			}
-		}
-		if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered())
-		{
-			if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !clickedAsset) m_SelectedItem.clear();
-			openAssetActions = ImGui::IsMouseReleased(ImGuiMouseButton_Right);
-		}
-		const ImVec2 gridRemaining = ImGui::GetContentRegionAvail();
-		ImGui::Dummy(ImVec2(std::max(1.0f, gridRemaining.x), std::max(1.0f, gridRemaining.y)));
-		if (ImGui::BeginDragDropTarget())
-		{
-			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SCENE_HIERARCHY_ENTITY"))
-			{
-				if (payload->DataSize == sizeof(UUID))
-				{
-					std::error_code ec;
-					const auto prefabDirectory = std::filesystem::is_directory(g_AssetPath / "Prefabs", ec)
-						? g_AssetPath / "Prefabs" : m_CurrentDirectory;
-					SaveEntityAsPrefab(*(const UUID*)payload->Data, prefabDirectory);
-				}
-			}
-			ImGui::EndDragDropTarget();
-		}
-		ImGui::EndChild();
-		ImGui::Spacing();
-		ImGui::TextDisabled("%u of %zu assets", itemCount, m_BrowserEntries.size());
-		if (!m_SelectedItem.empty())
-		{
-			ImGui::SameLine();
-			ImGui::TextDisabled("|  %s", m_SelectedItem.filename().string().c_str());
-		}
-
-		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsWindowHovered()
-			&& !clickedAsset && !ImGui::IsAnyItemHovered())
+		if (ImGui::IsMouseDown(0) && ImGui::IsWindowHovered())
 		{
 			m_SelectedItem.clear();
 		}
 
-		if (!m_SelectedItem.empty() && shortcutsAllowed && ImGui::IsKeyPressed(ImGuiKey_Delete))
+		if (!m_SelectedItem.empty() && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Delete))
 		{
 			m_ItemToDelete = m_SelectedItem;
-			m_ModalError.clear();
 			m_OpenDeleteModal = true;
-		}
-		if (!m_SelectedItem.empty() && shortcutsAllowed && ImGui::IsKeyPressed(ImGuiKey_F2))
-		{
-			m_ItemToRename = m_SelectedItem;
-			std::snprintf(m_RenameItemBuffer, sizeof(m_RenameItemBuffer), "%s", m_SelectedItem.filename().string().c_str());
-			m_ModalError.clear();
-			m_OpenRenameModal = true;
 		}
 
 		// Right-click on blank space in Content Browser
-		if (openAssetActions) ImGui::OpenPopup("AssetActions");
-		if (ImGui::BeginPopup("AssetActions"))
+		if (ImGui::BeginPopupContextWindow(0, 1 | ImGuiPopupFlags_NoOpenOverItems))
 		{
 			if (ImGui::BeginMenu("Create"))
 			{
-				try
+				if (ImGui::MenuItem("Folder"))
 				{
-					if (ImGui::MenuItem("Folder"))
+					std::filesystem::path folderPath = m_CurrentDirectory / "NewFolder";
+					int counter = 1;
+					while (std::filesystem::exists(folderPath))
 					{
-						std::filesystem::path folderPath = m_CurrentDirectory / "NewFolder";
-						int counter = 1;
-						while (std::filesystem::exists(folderPath))
-						{
-							folderPath = m_CurrentDirectory / ("NewFolder" + std::to_string(counter++));
-						}
-						std::filesystem::create_directory(folderPath);
-						m_BrowserEntriesDir.clear();
+						folderPath = m_CurrentDirectory / ("NewFolder" + std::to_string(counter++));
 					}
-
-					if (ImGui::MenuItem("Create Scene"))
-					{
-						std::filesystem::path scenePath = m_CurrentDirectory / "NewScene.waffle";
-						int counter = 1;
-						while (std::filesystem::exists(scenePath))
-						{
-							scenePath = m_CurrentDirectory / ("NewScene" + std::to_string(counter++) + ".waffle");
-						}
-
-						Ref<Scene> newScene = CreateRef<Scene>();
-						newScene->SetName(scenePath.stem().string());
-						SceneSerializer serializer(newScene);
-						if (!serializer.Serialize(scenePath.string()))
-							m_OperationError = "Cannot write the scene to this folder.";
-						m_BrowserEntriesDir.clear();
-					}
-
-					if (ImGui::MenuItem("C# Script"))
-					{
-						std::filesystem::path scriptPath = m_CurrentDirectory / "NewScript.cs";
-						int counter = 1;
-						while (std::filesystem::exists(scriptPath))
-						{
-							scriptPath = m_CurrentDirectory / ("NewScript" + std::to_string(counter++) + ".cs");
-						}
-
-						// Engine resolves script classes by file stem - keep the class name in sync when renaming the file.
-						std::string className = scriptPath.stem().string();
-						std::ofstream scriptFile(scriptPath);
-						scriptFile << "using Waffle;\n"
-						           << "\n"
-						           << "public class " << className << " : WaffleBehaviour\n"
-						           << "{\n"
-						           << "    void OnStart()\n"
-						           << "    {\n"
-						           << "        // Called when the script starts\n"
-						           << "    }\n"
-						           << "\n"
-						           << "    void OnUpdate(float dt)\n"
-						           << "    {\n"
-						           << "        // Called every frame during gameplay\n"
-						           << "    }\n"
-						           << "\n"
-						           << "    void OnDestroy()\n"
-						           << "    {\n"
-						           << "        // Called when the script is destroyed\n"
-						           << "    }\n"
-						           << "}\n";
-						scriptFile.close();
-						if (!scriptFile) m_OperationError = "Cannot write the script to this folder.";
-						m_BrowserEntriesDir.clear();
-					}
-
-					if (ImGui::MenuItem("Shader"))
-					{
-						std::filesystem::path shaderPath = m_CurrentDirectory / "NewShader.glsl";
-						int counter = 1;
-						while (std::filesystem::exists(shaderPath))
-						{
-							shaderPath = m_CurrentDirectory / ("NewShader" + std::to_string(counter++) + ".glsl");
-						}
-
-						std::ofstream shaderFile(shaderPath);
-						shaderFile << k_NewShaderTemplate;
-						shaderFile.close();
-						if (!shaderFile) m_OperationError = "Cannot write the shader to this folder.";
-						else WF_CORE_INFO("Created shader '{0}'", shaderPath.filename().string());
-						m_BrowserEntriesDir.clear();
-					}
+					std::filesystem::create_directory(folderPath);
 				}
-				catch (const std::exception& error)
+
+				if (ImGui::MenuItem("Create Scene"))
 				{
-					m_OperationError = "Cannot create asset: " + std::string(error.what());
+					std::filesystem::path scenePath = m_CurrentDirectory / "NewScene.waffle";
+					int counter = 1;
+					while (std::filesystem::exists(scenePath))
+					{
+						scenePath = m_CurrentDirectory / ("NewScene" + std::to_string(counter++) + ".waffle");
+					}
+
+					Ref<Scene> newScene = CreateRef<Scene>();
+					newScene->SetName(scenePath.stem().string());
+					SceneSerializer serializer(newScene);
+					serializer.Serialize(scenePath.string());
+				}
+
+				if (ImGui::MenuItem("C# Script"))
+				{
+					std::filesystem::path scriptPath = m_CurrentDirectory / "NewScript.cs";
+					int counter = 1;
+					while (std::filesystem::exists(scriptPath))
+					{
+						scriptPath = m_CurrentDirectory / ("NewScript" + std::to_string(counter++) + ".cs");
+					}
+
+					// Engine resolves script classes by file stem - keep the class name in sync when renaming the file.
+					std::string className = scriptPath.stem().string();
+				// Engine resolves script classes by file stem - keep the class name in sync when renaming the file.
+				std::ofstream scriptFile(scriptPath);
+					scriptFile << "using Waffle;\n"
+					           << "\n"
+					           << "public class " << className << " : WaffleBehaviour\n"
+					           << "{\n"
+					           << "    void OnStart()\n"
+					           << "    {\n"
+					           << "        // Called when the script starts\n"
+					           << "    }\n"
+					           << "\n"
+					           << "    void OnUpdate(float dt)\n"
+					           << "    {\n"
+					           << "        // Called every frame during gameplay\n"
+					           << "    }\n"
+					           << "\n"
+					           << "    void OnDestroy()\n"
+					           << "    {\n"
+					           << "        // Called when the script is destroyed\n"
+					           << "    }\n"
+					           << "}\n";
+				scriptFile.close();
+				}
+
+				if (ImGui::MenuItem("Shader"))
+				{
+					std::filesystem::path shaderPath = m_CurrentDirectory / "NewShader.glsl";
+					int counter = 1;
+					while (std::filesystem::exists(shaderPath))
+					{
+						shaderPath = m_CurrentDirectory / ("NewShader" + std::to_string(counter++) + ".glsl");
+					}
+
+					std::ofstream shaderFile(shaderPath);
+					shaderFile << k_NewShaderTemplate;
+					shaderFile.close();
+					WF_CORE_INFO("Created shader '{0}'", shaderPath.filename().string());
 				}
 				ImGui::EndMenu();
 			}
-			if (ImGui::MenuItem("Import file..."))
-			{
-				const auto file = FileDialogs::OpenFile("Asset files\0*.png;*.jpg;*.jpeg;*.waffle;*.prefab;*.cs;*.glsl;*.wav;*.ogg;*.mp3;*.txt\0All files\0*.*\0");
-				if (!file.empty())
-				{
-					std::error_code ec;
-					const std::filesystem::path source(file);
-					const auto destination = m_CurrentDirectory / source.filename();
-					std::filesystem::copy_file(source, destination, std::filesystem::copy_options::none, ec);
-					if (ec) m_OperationError = "Cannot import asset: " + ec.message();
-					else
-					{
-						m_SelectedItem = destination;
-						m_BrowserEntriesDir.clear();
-						m_OperationError.clear();
-					}
-				}
-			}
-			ImGui::Separator();
-			if (ImGui::MenuItem("Show folder in file manager")) PlatformUtils::RevealInFileManager(m_CurrentDirectory);
 			ImGui::EndPopup();
 		}
 
@@ -1110,17 +785,16 @@ void main()
 		{
 			ImGui::Text("Are you sure you want to delete '%s'?", m_ItemToDelete.filename().string().c_str());
 			ImGui::TextDisabled("This action cannot be undone.");
-			if (!m_ModalError.empty()) ImGui::TextColored(UI::Theme::DangerHover, "%s", m_ModalError.c_str());
 			ImGui::Separator();
 
-			if (UI::DangerButton("Delete", ImVec2(120, 0)))
+			if (ImGui::Button("Delete", ImVec2(120, 0)))
 			{
 				std::error_code ec;
-				std::filesystem::remove_all(m_ItemToDelete, ec);
-				if (ec)
-					m_ModalError = "Cannot delete this asset: " + ec.message();
-				else
+				if (std::filesystem::exists(m_ItemToDelete, ec))
 				{
+					std::filesystem::remove_all(m_ItemToDelete, ec);
+					if (ec)
+						WF_CORE_ERROR("Failed to delete '{0}': {1}", m_ItemToDelete.string(), ec.message());
 					// Evict cached thumbnails under the deleted path.
 					for (auto it = m_TextureCache.begin(); it != m_TextureCache.end(); )
 					{
@@ -1129,19 +803,19 @@ void main()
 						else
 							++it;
 					}
-					if (m_SelectedItem == m_ItemToDelete) m_SelectedItem.clear();
-					m_BrowserEntriesDir.clear();
-					m_ItemToDelete.clear();
-					ImGui::CloseCurrentPopup();
 				}
+				if (m_SelectedItem == m_ItemToDelete)
+					m_SelectedItem.clear();
+				m_ItemToDelete.clear();
+				ImGui::CloseCurrentPopup();
 			}
+			ImGui::SetItemDefaultFocus();
 			ImGui::SameLine();
 			if (ImGui::Button("Cancel", ImVec2(120, 0)))
 			{
 				m_ItemToDelete.clear();
 				ImGui::CloseCurrentPopup();
 			}
-			ImGui::SetItemDefaultFocus();
 			ImGui::EndPopup();
 		}
 
@@ -1155,38 +829,36 @@ void main()
 		if (ImGui::BeginPopupModal("Rename Item", NULL, ImGuiWindowFlags_AlwaysAutoResize))
 		{
 			ImGui::Text("Enter new name:");
-			if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-			const bool submitRename = ImGui::InputText("##NewItemName", m_RenameItemBuffer,
-				sizeof(m_RenameItemBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
-			if (!m_ModalError.empty()) ImGui::TextColored(UI::Theme::DangerHover, "%s", m_ModalError.c_str());
-			if (UI::AccentButton("Rename", ImVec2(120, 0)) || submitRename)
+			ImGui::InputText("##NewItemName", m_RenameItemBuffer, sizeof(m_RenameItemBuffer));
+
+			if (ImGui::Button("Rename", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Enter))
 			{
-				const std::string newName = m_RenameItemBuffer;
-				m_ModalError.clear();
-				const std::filesystem::path namePath(newName);
-				if (newName.empty() || newName == "." || newName == ".." || namePath.has_parent_path()
-					|| newName.find_first_of("<>:\"/\\|?*") != std::string::npos)
-					m_ModalError = "Enter a valid file name without path separators.";
-				else
+				std::string newName = m_RenameItemBuffer;
+				if (!newName.empty() && std::filesystem::exists(m_ItemToRename))
 				{
 					std::filesystem::path newPath = m_ItemToRename.parent_path() / newName;
-					std::error_code ec;
-					const bool isDirectory = std::filesystem::is_directory(m_ItemToRename, ec);
-					if (!isDirectory && !newPath.has_extension() && m_ItemToRename.has_extension())
+					if (!newPath.has_extension() && m_ItemToRename.has_extension())
+					{
 						newPath += m_ItemToRename.extension();
+					}
+
 					if (newPath != m_ItemToRename)
 					{
 						// Never silently destroy an existing file: MSVC's rename uses MOVEFILE_REPLACE_EXISTING.
-						if (std::filesystem::exists(newPath, ec))
-							m_ModalError = "An asset with that name already exists.";
-						else if (ec)
-							m_ModalError = "Cannot rename this asset: " + ec.message();
+						if (std::filesystem::exists(newPath))
+						{
+							WF_CORE_ERROR("Rename failed: '{0}' already exists", newPath.filename().string());
+						}
 						else
 						{
+							std::error_code ec;
 							std::filesystem::path oldPath = m_ItemToRename;
 							std::filesystem::rename(m_ItemToRename, newPath, ec);
 							if (ec)
-								m_ModalError = "Cannot rename this asset: " + ec.message();
+							{
+								// Invalid characters / locked file would throw out of the ImGui render loop otherwise.
+								WF_CORE_ERROR("Rename failed: {0}", ec.message());
+							}
 							else
 							{
 								// Move cached thumbnail to the new key.
@@ -1196,8 +868,6 @@ void main()
 									m_TextureCache[newPath.string()] = it->second;
 									m_TextureCache.erase(it);
 								}
-								m_SelectedItem = newPath;
-								m_BrowserEntriesDir.clear();
 
 								if (oldPath.extension() == ".waffle" && m_SceneRenamedCallback)
 								{
@@ -1207,11 +877,8 @@ void main()
 						}
 					}
 				}
-				if (m_ModalError.empty())
-				{
-					m_ItemToRename.clear();
-					ImGui::CloseCurrentPopup();
-				}
+				m_ItemToRename.clear();
+				ImGui::CloseCurrentPopup();
 			}
 			ImGui::SetItemDefaultFocus();
 			ImGui::SameLine();
@@ -1237,38 +904,24 @@ void main()
 
 			ImGui::DragInt("Columns (Grid Width)", &m_SliceColumns, 1.0f, 1, 64);
 			ImGui::DragInt("Rows (Grid Height)", &m_SliceRows, 1.0f, 1, 64);
-			if (!m_ModalError.empty()) ImGui::TextColored(UI::Theme::DangerHover, "%s", m_ModalError.c_str());
 
 			ImGui::Spacing();
 			if (ImGui::Button("Slice & Create Asset", ImVec2(180, 0)))
 			{
 				std::filesystem::path sheetYamlPath = m_ItemToSlice.parent_path() / (m_ItemToSlice.stem().string() + ".spritesheet");
-				std::error_code ec;
-				if (std::filesystem::exists(sheetYamlPath, ec))
-					m_ModalError = "This texture already has sprite data. Use Edit sprites to change it.";
-				else if (ec)
-					m_ModalError = "Cannot create sprite data: " + ec.message();
-				else
-				{
-					YAML::Emitter out;
-					out << YAML::BeginMap;
-					out << YAML::Key << "Spritesheet" << YAML::Value << m_ItemToSlice.filename().string();
-					out << YAML::Key << "Columns" << YAML::Value << std::clamp(m_SliceColumns, 1, 64);
-					out << YAML::Key << "Rows" << YAML::Value << std::clamp(m_SliceRows, 1, 64);
-					out << YAML::EndMap;
+				YAML::Emitter out;
+				out << YAML::BeginMap;
+				out << YAML::Key << "Spritesheet" << YAML::Value << m_ItemToSlice.filename().string();
+				out << YAML::Key << "Columns" << YAML::Value << m_SliceColumns;
+				out << YAML::Key << "Rows" << YAML::Value << m_SliceRows;
+				out << YAML::EndMap;
 
-					std::ofstream fout(sheetYamlPath);
-					fout << out.c_str();
-					fout.close();
-					if (!fout) m_ModalError = "Cannot write sprite data to this folder.";
-					else
-					{
-						WF_CORE_INFO("Saved spritesheet asset: {0}", sheetYamlPath.string());
-						OpenSpritesheetViewer(sheetYamlPath);
-						m_ItemToSlice.clear();
-						ImGui::CloseCurrentPopup();
-					}
-				}
+				std::ofstream fout(sheetYamlPath);
+				fout << out.c_str();
+				WF_CORE_INFO("Saved spritesheet asset: {0}", sheetYamlPath.string());
+
+				m_ItemToSlice.clear();
+				ImGui::CloseCurrentPopup();
 			}
 			ImGui::SameLine();
 			if (ImGui::Button("Cancel", ImVec2(100, 0)))
@@ -1281,11 +934,11 @@ void main()
 		}
 
 		// SPRITESHEET SPRITE VIEWER (grouped filmstrip / sheet overlay)
-		if (showSpriteViewer)
+		if (m_ShowSpritesheetViewer && !m_SpritesheetSubTextures.empty() && m_SpritesheetTexture)
 		{
 			ImGui::Separator();
 
-			ImGui::PushStyleColor(ImGuiCol_ChildBg, UI::Theme::Panel);
+			ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.12f, 0.12f, 0.12f, 1.0f));
 			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4, 4));
 
 			ImGui::Text("Sprites  -  %s  (%zu sprites, %zu groups)",
@@ -1333,15 +986,14 @@ void main()
 			if (m_SpritesheetShowSheet)
 			{
 				// Sheet view: the whole texture with grouped region rectangles drawn over it (no sprite names).
-				ImGui::BeginChild("##SheetView", ImVec2(0, viewerHeight - 55.0f), true,
+				ImGui::BeginChild("##SheetView", ImVec2(0, 340.0f), true,
 					ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
 				ImDrawList* dl = ImGui::GetWindowDrawList();
 				const float texW = (float)m_SpritesheetTexture->GetWidth();
 				const float texH = (float)m_SpritesheetTexture->GetHeight();
 				const float availX = ImGui::GetContentRegionAvail().x;
-				const float scale = std::min(std::max(1.0f, availX - 16.0f) / texW,
-					std::max(1.0f, ImGui::GetContentRegionAvail().y - 16.0f) / texH);
+				const float scale = std::min((availX - 16.0f) / texW, 300.0f / texH);
 				const ImVec2 disp = { texW * scale, texH * scale };
 				const ImVec2 tl = {
 					ImGui::GetCursorScreenPos().x + (availX - disp.x) * 0.5f,
@@ -1386,7 +1038,7 @@ void main()
 			else
 			{
 				// Grouped filmstrip: one labeled row per group, thumbnails only (names in tooltips); ungrouped sprites last.
-				ImGui::BeginChild("##SpriteViewer", ImVec2(0, viewerHeight - 55.0f), true,
+				ImGui::BeginChild("##SpriteViewer", ImVec2(0, 150.0f), true,
 					ImGuiWindowFlags_HorizontalScrollbar);
 
 				const float sprThumb = 64.0f;
@@ -1461,7 +1113,7 @@ void main()
 					const std::vector<int>* indices = ungrouped
 						? nullptr : &m_SpritesheetGroups[g].RegionIndices;
 
-					ImGui::TextColored(UI::Theme::Accent, "%s", groupName.c_str());
+					ImGui::TextColored(ImVec4(0.92f, 0.95f, 0.55f, 0.9f), "%s", groupName.c_str());
 					ImGui::SameLine(0.0f, 8.0f);
 
 					int shown = 0;
@@ -1499,12 +1151,29 @@ void main()
 		{
 			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SCENE_HIERARCHY_ENTITY"))
 			{
-				if (payload->DataSize == sizeof(UUID))
+				UUID entityUUID = *(const UUID*)payload->Data;
+				if (m_SceneContext)
 				{
-					std::error_code ec;
-					const auto prefabDirectory = std::filesystem::is_directory(g_AssetPath / "Prefabs", ec)
-						? g_AssetPath / "Prefabs" : m_CurrentDirectory;
-					SaveEntityAsPrefab(*(const UUID*)payload->Data, prefabDirectory);
+					Entity entity = m_SceneContext->GetEntityByUUID(entityUUID);
+					if (entity)
+					{
+						std::string entityName = entity.GetComponent<TagComponent>().Tag;
+						if (entityName.empty()) entityName = "Entity";
+
+						std::filesystem::path prefabsDir = m_CurrentDirectory;
+						if (std::filesystem::exists(g_AssetPath / "Prefabs"))
+							prefabsDir = g_AssetPath / "Prefabs";
+
+						std::filesystem::path prefabPath = prefabsDir / (entityName + ".prefab");
+						int counter = 1;
+						while (std::filesystem::exists(prefabPath))
+						{
+							prefabPath = prefabsDir / (entityName + std::to_string(counter++) + ".prefab");
+						}
+
+						SceneSerializer::SerializeEntityToPrefab(entity, prefabPath.string());
+						WF_CORE_INFO("Saved entity '{0}' to prefab '{1}'", entityName, prefabPath.string());
+					}
 				}
 			}
 			ImGui::EndDragDropTarget();

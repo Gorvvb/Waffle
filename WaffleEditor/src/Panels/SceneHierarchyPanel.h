@@ -1,7 +1,6 @@
 #pragma once
 
 #include <functional>
-#include <unordered_set>
 
 #include "Waffle/Core/Base.h"
 #include "Waffle/Core/Log.h"
@@ -21,16 +20,12 @@ namespace Waffle {
 
 		Entity m_RenamingEntity;
 		char m_RenameBuffer[256] = "";
-		bool m_FocusRename = false;
-		bool m_RenameWasActive = false;
-		std::unordered_set<uint64_t> m_RenameAncestors;
-		char m_SearchBuffer[256] = "";
-		std::unordered_set<uint64_t> m_FilterVisibleEntities;
-		char m_ComponentSearch[128] = "";
-		uint32_t m_AvailableComponentCount = 0;
 
 		std::function<bool(int)> m_IsEditingCollider;
 		std::function<void(int, bool)> m_SetEditingCollider;
+
+		// Provides the world-space position new entities spawn at (the editor camera's focal point).
+		std::function<glm::vec3()> m_SpawnPointProvider;
 
 		bool m_PrefabEditMode = false;
 		std::string m_PrefabName;
@@ -48,6 +43,9 @@ namespace Waffle {
 		void SetSelectedEntity(Entity entity);
 
 		// Collider edit mode hooks - toggle state lives in EditorLayer because the viewport gizmo acts on it (Unity-style "Edit Collider").
+		// Where new entities land (editor camera focal point); empty provider = origin.
+		void SetSpawnPointProvider(std::function<glm::vec3()> provider) { m_SpawnPointProvider = std::move(provider); }
+
 		void SetColliderEditHooks(
 			std::function<bool(int)> isEditing,
 			std::function<void(int, bool)> setEditing)
@@ -71,11 +69,9 @@ namespace Waffle {
 		void DisplayAddComponentEntry(const std::string& entryName);
 
 		void DrawEntityNode(Entity entity);
-		void BeginEntityRename(Entity entity);
 		void DrawComponents(Entity entity);
-		void DrawCreateMenu();
 
 		// Creates a UI element entity (RectTransform + mirrored transform), parented to the scene's UI canvas when one exists.
-		Entity CreateUIElement(const std::string& name, const std::function<void(Entity)>& initialize = {});
+		Entity CreateUIElement(const std::string& name);
 	};
 }

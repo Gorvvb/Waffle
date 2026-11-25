@@ -39,6 +39,11 @@ namespace Waffle::CSharpScriptHost {
 		Contact_CollisionEnd = 1,
 		Contact_TriggerBegin = 2,
 		Contact_TriggerEnd = 3,
+		// 3D (Jolt) variants - appended so existing managed values keep their meaning.
+		Contact_CollisionBegin3D = 4,
+		Contact_CollisionEnd3D = 5,
+		Contact_TriggerBegin3D = 6,
+		Contact_TriggerEnd3D = 7,
 	};
 
 	struct HostFunctions
@@ -159,6 +164,20 @@ namespace Waffle::CSharpScriptHost {
 		// Render backend (append-only ABI: never reorder or remove - only add)
 		void  (*GetRenderBackend)(char* buffer, int bufferSize);
 		void  (*SetRenderBackend)(const char* backendUtf8);
+
+		// Physics 3D (Jolt) (append-only ABI: never reorder or remove - only add)
+		void  (*SetLinearVelocity3D)(uint32_t entityId, float vx, float vy, float vz);
+		void  (*GetLinearVelocity3D)(uint32_t entityId, float* outVx, float* outVy, float* outVz);
+		void  (*AddForce3D)(uint32_t entityId, float fx, float fy, float fz);
+		void  (*AddImpulse3D)(uint32_t entityId, float ix, float iy, float iz);
+		void  (*AddTorque3D)(uint32_t entityId, float tx, float ty, float tz);
+		void  (*SetAngularVelocity3D)(uint32_t entityId, float wx, float wy, float wz);
+		void  (*GetAngularVelocity3D)(uint32_t entityId, float* outWx, float* outWy, float* outWz);
+		void  (*SetBodyType3D)(uint32_t entityId, int type); // 0 static, 1 kinematic, 2 dynamic
+		int   (*GetBodyType3D)(uint32_t entityId);
+		int   (*Raycast3D)(float ox, float oy, float oz, float dx, float dy, float dz, float maxDistance,
+			int32_t* outEntityId, float* outHitX, float* outHitY, float* outHitZ,
+			float* outNormalX, float* outNormalY, float* outNormalZ);
 	};
 
 } // namespace Waffle::CSharpScriptHost

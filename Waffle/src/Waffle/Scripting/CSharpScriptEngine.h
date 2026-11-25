@@ -36,6 +36,17 @@ namespace Waffle {
 		float Remaining;
 	};
 
+	// 3D (Jolt) contact record queued by the physics listener during the step, resolved and
+	// dispatched post-step. Body/entity resolution must NOT happen inside the callback - Jolt
+	// still holds body locks there; only the drain (after Update returns) may query bodies.
+	struct Physics3DContactEvent
+	{
+		int      CollisionKind; // Contact_CollisionBegin3D / Contact_CollisionEnd3D
+		int      TriggerKind;   // Contact_TriggerBegin3D / Contact_TriggerEnd3D
+		uint32_t RawA;          // Jolt BodyID raw value
+		uint32_t RawB;
+	};
+
 	class CSharpScriptEngine
 	{
 	public:
@@ -49,8 +60,11 @@ namespace Waffle {
 		static void OnRuntimeUpdate(Scene* scene, Timestep ts);
 		static bool IsRuntimeRunning() { return s_RuntimeRunning; }
 
-		// Dispatch queued collision/trigger callbacks; MUST be called after b2World::Step returns (scripts run deferred, never inside the step).
-		static void DrainCollisionEvents(Scene* scene);
+	// Dispatch queued collision/trigger callbacks; MUST be called after the physics step returns (scripts run deferred, never inside it).
+	static void DrainCollisionEvents(Scene* scene);
+
+	// Queues a raw 3D (Jolt) contact record for the next drain; called by Scene's Jolt listener during the step.
+	static void QueuePhysics3DEvent(int collisionKind, int triggerKind, uint32_t rawBodyA, uint32_t rawBodyB);
 
 		// Load + OnStart for one entity - used when prefabs are instantiated at runtime so their scripts run immediately.
 		static void InitScriptsForEntity(Scene* scene, Entity entity);
@@ -163,9 +177,12 @@ namespace Waffle {
 		static std::unordered_map<int, bool> s_PrevMouseStates;
 		static std::unordered_map<int, bool> s_CurrMouseStates;
 
-		// Deferred entity destruction.
-		static std::vector<uint32_t>         s_PendingDestroys;
-		static std::vector<DelayedDestroy>   s_DelayedDestroys;
+	// Deferred entity destruction.
+	static std::vector<uint32_t>         s_PendingDestroys;
+	static std::vector<DelayedDestroy>   s_DelayedDestroys;
+
+	// 3D (Jolt) contact events queued during the step, drained by DrainCollisionEvents.
+	static std::vector<Physics3DContactEvent> s_Physics3DEvents;
 
 		// Editor-only debug gizmo queues.
 		static std::vector<DebugDrawLine>    s_DebugLines;

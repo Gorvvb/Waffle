@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include <glm/glm.hpp>
+
 namespace Waffle {
 
 	// The runtime project config ("Assets/project.wproj"): the single file describing a shipped
@@ -15,7 +17,7 @@ namespace Waffle {
 		std::string StartScene;                       // optional - empty means Scenes[0] is the start
 		std::string IconPath;                         // optional, project-root-relative
 		std::string Backend;                          // render backend: "Vulkan"/"OpenGL"; empty = engine default
-		float GravityY = -9.8f;
+		glm::vec3 Gravity = { 0.0f, -9.8f, 0.0f };    // 2D physics uses the Y component
 		std::vector<std::string> Scenes;              // ordered; index 0 starts when StartScene is empty
 	};
 

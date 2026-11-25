@@ -22,6 +22,10 @@ internal static unsafe class ScriptRuntime
         public MethodInfo? OnCollisionExit;
         public MethodInfo? OnTriggerEnter;
         public MethodInfo? OnTriggerExit;
+        public MethodInfo? OnCollisionEnter3D;
+        public MethodInfo? OnCollisionExit3D;
+        public MethodInfo? OnTriggerEnter3D;
+        public MethodInfo? OnTriggerExit3D;
         public readonly Dictionary<string, MethodInfo> UiMethods = new();
         public readonly Dictionary<string, FieldInfo> Fields = new();
 
@@ -67,6 +71,10 @@ internal static unsafe class ScriptRuntime
         public Action<Entity>? OnCollisionExit;
         public Action<Entity>? OnTriggerEnter;
         public Action<Entity>? OnTriggerExit;
+        public Action<Entity>? OnCollisionEnter3D;
+        public Action<Entity>? OnCollisionExit3D;
+        public Action<Entity>? OnTriggerEnter3D;
+        public Action<Entity>? OnTriggerExit3D;
     }
 
     private static ScriptLoadContext? _context;
@@ -190,6 +198,14 @@ internal static unsafe class ScriptRuntime
                 ?? GetMethod(type, "OnTriggerEnter2D", flags, Type.EmptyTypes);
             scriptType.OnTriggerExit = GetMethod(type, "OnTriggerExit2D", flags, new[] { typeof(Entity) })
                 ?? GetMethod(type, "OnTriggerExit2D", flags, Type.EmptyTypes);
+            scriptType.OnCollisionEnter3D = GetMethod(type, "OnCollisionEnter3D", flags, new[] { typeof(Entity) })
+                ?? GetMethod(type, "OnCollisionEnter3D", flags, Type.EmptyTypes);
+            scriptType.OnCollisionExit3D = GetMethod(type, "OnCollisionExit3D", flags, new[] { typeof(Entity) })
+                ?? GetMethod(type, "OnCollisionExit3D", flags, Type.EmptyTypes);
+            scriptType.OnTriggerEnter3D = GetMethod(type, "OnTriggerEnter3D", flags, new[] { typeof(Entity) })
+                ?? GetMethod(type, "OnTriggerEnter3D", flags, Type.EmptyTypes);
+            scriptType.OnTriggerExit3D = GetMethod(type, "OnTriggerExit3D", flags, new[] { typeof(Entity) })
+                ?? GetMethod(type, "OnTriggerExit3D", flags, Type.EmptyTypes);
 
             _types[type.Name] = scriptType;
         }
@@ -460,6 +476,10 @@ internal static unsafe class ScriptRuntime
                 case ContactKind.CollisionEnd: (callback, name) = (entry.OnCollisionExit, "OnCollisionExit2D"); break;
                 case ContactKind.TriggerBegin: (callback, name) = (entry.OnTriggerEnter, "OnTriggerEnter2D"); break;
                 case ContactKind.TriggerEnd: (callback, name) = (entry.OnTriggerExit, "OnTriggerExit2D"); break;
+                case ContactKind.CollisionBegin3D: (callback, name) = (entry.OnCollisionEnter3D, "OnCollisionEnter3D"); break;
+                case ContactKind.CollisionEnd3D: (callback, name) = (entry.OnCollisionExit3D, "OnCollisionExit3D"); break;
+                case ContactKind.TriggerBegin3D: (callback, name) = (entry.OnTriggerEnter3D, "OnTriggerEnter3D"); break;
+                case ContactKind.TriggerEnd3D: (callback, name) = (entry.OnTriggerExit3D, "OnTriggerExit3D"); break;
                 default: continue;
             }
             if (callback is null)
@@ -677,6 +697,10 @@ internal static unsafe class ScriptRuntime
             if (type.OnCollisionExit is not null) entry.OnCollisionExit = BindEntityMessage(type.OnCollisionExit, entry.Instance, "OnCollisionExit2D");
             if (type.OnTriggerEnter is not null) entry.OnTriggerEnter = BindEntityMessage(type.OnTriggerEnter, entry.Instance, "OnTriggerEnter2D");
             if (type.OnTriggerExit is not null) entry.OnTriggerExit = BindEntityMessage(type.OnTriggerExit, entry.Instance, "OnTriggerExit2D");
+            if (type.OnCollisionEnter3D is not null) entry.OnCollisionEnter3D = BindEntityMessage(type.OnCollisionEnter3D, entry.Instance, "OnCollisionEnter3D");
+            if (type.OnCollisionExit3D is not null) entry.OnCollisionExit3D = BindEntityMessage(type.OnCollisionExit3D, entry.Instance, "OnCollisionExit3D");
+            if (type.OnTriggerEnter3D is not null) entry.OnTriggerEnter3D = BindEntityMessage(type.OnTriggerEnter3D, entry.Instance, "OnTriggerEnter3D");
+            if (type.OnTriggerExit3D is not null) entry.OnTriggerExit3D = BindEntityMessage(type.OnTriggerExit3D, entry.Instance, "OnTriggerExit3D");
         }
         catch (Exception e)
         {

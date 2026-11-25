@@ -23,7 +23,7 @@ namespace Waffle {
 		out << YAML::Key << "AssetDirectory" << YAML::Value << config.AssetDirectory;
 		out << YAML::Key << "StartScene" << YAML::Value << config.StartScene;
 
-		out << YAML::Key << "Gravity" << YAML::Value << YAML::Flow << YAML::BeginSeq << config.Gravity.x << config.Gravity.y << YAML::EndSeq;
+		out << YAML::Key << "Gravity" << YAML::Value << YAML::Flow << YAML::BeginSeq << config.Gravity.x << config.Gravity.y << config.Gravity.z << YAML::EndSeq;
 		out << YAML::Key << "CustomIconPath" << YAML::Value << config.CustomIconPath;
 
 		out << YAML::Key << "SceneList" << YAML::Value << YAML::BeginSeq;
@@ -89,6 +89,8 @@ namespace Waffle {
 			{
 				config.Gravity.x = gravity[0].as<float>();
 				config.Gravity.y = gravity[1].as<float>();
+				// Z arrived with 3D support; older project files omit it.
+				config.Gravity.z = (gravity.size() >= 3) ? gravity[2].as<float>() : 0.0f;
 			}
 		}
 

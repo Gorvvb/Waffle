@@ -105,6 +105,7 @@ namespace Waffle {
 		VmaAllocator allocator = ctx->GetVmaAllocator();
 
 		VkDeviceSize size = count * sizeof(uint32_t);
+		m_CurrentOffset = 0;
 
 		// Staging buffer via VMA
 		VkBuffer      stagingBuffer;
@@ -132,6 +133,28 @@ namespace Waffle {
 		vmaDestroyBuffer(allocator, stagingBuffer, stagingAllocation);
 	}
 
+	// Dynamic index buffer: host-visible ring of slices, written per frame (Renderer3D batching).
+	VulkanIndexBuffer::VulkanIndexBuffer(uint32_t count)
+		: m_Count(count), m_HostVisible(true)
+	{
+		WF_PROFILE_FUNCTION();
+		auto* ctx = VulkanContext::Get();
+		VmaAllocator allocator = ctx->GetVmaAllocator();
+
+		m_SliceStride = count * sizeof(uint32_t);
+
+		VulkanUtils::CreateBuffer(allocator,
+			m_SliceStride * kSliceCount,
+			VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+			VMA_MEMORY_USAGE_AUTO,
+			m_Buffer, m_Allocation,
+			VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
+
+		VmaAllocationInfo allocInfo{};
+		vmaGetAllocationInfo(allocator, m_Allocation, &allocInfo);
+		m_MappedPtr = allocInfo.pMappedData;
+	}
+
 	VulkanIndexBuffer::~VulkanIndexBuffer()
 	{
 		auto* ctx = VulkanContext::Get();
@@ -148,5 +171,20 @@ namespace Waffle {
 
 	void VulkanIndexBuffer::Bind()   const {}
 	void VulkanIndexBuffer::Unbind() const {}
+
+	void VulkanIndexBuffer::SetData(const void* data, uint32_t size)
+	{
+		WF_CORE_ASSERT(m_HostVisible && m_MappedPtr, "SetData called on non-dynamic index buffer!");
+		WF_CORE_ASSERT(size <= m_SliceStride, "SetData size exceeds index buffer capacity!");
+
+		if (auto* ctx = VulkanContext::Get())
+			ctx->WaitForFrameUploads(ctx->GetCurrentFrameIndex());
+
+		uint64_t sliceBase = (uint64_t)m_NextSlice * m_SliceStride;
+		m_NextSlice = (m_NextSlice + 1) % kSliceCount;
+		m_CurrentOffset = sliceBase;
+
+		memcpy((uint8_t*)m_MappedPtr + sliceBase, data, size);
+	}
 
 }

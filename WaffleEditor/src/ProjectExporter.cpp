@@ -928,7 +928,7 @@ static std::filesystem::path FindRuntimeExecutable()
 		config.Name = appName;
 		config.StartScene = relativeStartScene;
 		config.IconPath = relativeIconPath;
-		config.GravityY = options.Gravity;
+		config.Gravity = options.Gravity;
 		// Exports run on whatever backend the editor was launched with.
 		config.Backend = Renderer::GetAPI() == RendererAPI::API::OpenGL ? "OpenGL" : "Vulkan";
 

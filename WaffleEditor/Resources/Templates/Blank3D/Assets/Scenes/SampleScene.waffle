@@ -1,0 +1,107 @@
+Version: 3
+Scene: SampleScene
+Entities:
+  - Entity: 14282219596200421912
+    TagComponent:
+      Tag: Main Camera
+    TransformComponent:
+      Translation: [7, 5, 7]
+      Rotation: [-0.6923, 0.7854, 0]
+      Scale: [1, 1, 1]
+    CameraComponent:
+      Camera:
+        ProjectionType: 0
+        PerspectiveFov: 0.7853982
+        PerspectiveNear: 0.01
+        PerspectiveFar: 1000
+        OrthographicSize: 10
+        OrthographicNear: -1
+        OrthographicFar: 1
+      Primary: true
+      FixedAspectRatio: false
+      BackgroundColor: [0.18, 0.18, 0.19, 1]
+      BackgroundImagePath: ""
+      BackgroundTilingFactor: [1, 1]
+      BackgroundFilterMode: 1
+  - Entity: 11721977682245594144
+    TagComponent:
+      Tag: Directional Light
+    TransformComponent:
+      Translation: [0, 0, 0]
+      Rotation: [-0.6109, 0.5236, 0]
+      Scale: [1, 1, 1]
+    LightComponent:
+      Type: 0
+      Color: [1, 0.98, 0.92]
+      Intensity: 1.2
+      Range: 10
+      InnerConeAngleDeg: 30
+      OuterConeAngleDeg: 45
+  - Entity: 10846268613244749824
+    TagComponent:
+      Tag: Point Light
+    TransformComponent:
+      Translation: [0, 4, 2]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    LightComponent:
+      Type: 1
+      Color: [1, 1, 1]
+      Intensity: 3
+      Range: 15
+      InnerConeAngleDeg: 30
+      OuterConeAngleDeg: 45
+  - Entity: 13279028955742814208
+    TagComponent:
+      Tag: Floor
+    TransformComponent:
+      Translation: [0, -0.5, 0]
+      Rotation: [0, 0, 0]
+      Scale: [24, 1, 24]
+    MeshRendererComponent:
+      MeshPath: "Models/cube.obj"
+      TexturePath: ""
+      FilterMode: 1
+      Color: [0.55, 0.57, 0.6, 1]
+      TilingFactor: [1, 1]
+      Shininess: 16
+    Rigidbody3DComponent:
+      BodyType: Static
+      FixedRotation: false
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+    BoxCollider3DComponent:
+      Offset: [0, 0, 0]
+      HalfSize: [0.5, 0.5, 0.5]
+      Density: 1
+      Friction: 0.5
+      Restitution: 0
+      IsTrigger: false
+  - Entity: 15193912857614423040
+    TagComponent:
+      Tag: Cube
+    TransformComponent:
+      Translation: [0, 8, 0]
+      Rotation: [0, 0.4, 0]
+      Scale: [1, 1, 1]
+    MeshRendererComponent:
+      MeshPath: "Models/cube.obj"
+      TexturePath: ""
+      FilterMode: 1
+      Color: [0.2, 0.55, 0.95, 1]
+      TilingFactor: [1, 1]
+      Shininess: 48
+    Rigidbody3DComponent:
+      BodyType: Dynamic
+      FixedRotation: false
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+    BoxCollider3DComponent:
+      Offset: [0, 0, 0]
+      HalfSize: [0.5, 0.5, 0.5]
+      Density: 1
+      Friction: 0.4
+      Restitution: 0.15
+      IsTrigger: false

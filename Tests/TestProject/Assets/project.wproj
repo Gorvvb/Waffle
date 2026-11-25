@@ -2,6 +2,6 @@ Project:
   Name: WaffleEngineTests
   StartScene: Assets/Scenes/EngineTests.waffle
   IconPath: ""
-  Gravity: -9.8
+  Gravity: [0, -9.8, 0]
   Scenes:
     - Assets/Scenes/EngineTests.waffle

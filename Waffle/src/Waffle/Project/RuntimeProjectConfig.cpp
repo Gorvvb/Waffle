@@ -28,7 +28,8 @@ namespace Waffle {
 		out << YAML::Key << "IconPath" << YAML::Value << config.IconPath;
 		out << YAML::Key << "Backend" << YAML::Value
 			<< (config.Backend.empty() ? "Vulkan" : config.Backend);
-		out << YAML::Key << "Gravity" << YAML::Value << config.GravityY;
+		out << YAML::Key << "Gravity" << YAML::Value << YAML::Flow << YAML::BeginSeq
+			<< config.Gravity.x << config.Gravity.y << config.Gravity.z << YAML::EndSeq;
 		out << YAML::Key << "Scenes" << YAML::Value << YAML::BeginSeq;
 		for (const auto& scene : config.Scenes)
 			out << NormalizeScenePath(scene);
@@ -75,7 +76,18 @@ namespace Waffle {
 			if (project["Backend"])
 				s_Config.Backend = project["Backend"].as<std::string>();
 			if (project["Gravity"])
-				s_Config.GravityY = project["Gravity"].as<float>();
+			{
+				// Sequence form is current ([x, y, z]; z optional); a bare scalar is a legacy export.
+				YAML::Node gravity = project["Gravity"];
+				if (gravity.IsSequence())
+				{
+					s_Config.Gravity.x = gravity[0].as<float>();
+					s_Config.Gravity.y = gravity[1].as<float>();
+					s_Config.Gravity.z = (gravity.size() >= 3) ? gravity[2].as<float>() : 0.0f;
+				}
+				else
+					s_Config.Gravity = { 0.0f, gravity.as<float>(), 0.0f };
+			}
 			if (project["Scenes"])
 			{
 				for (auto node : project["Scenes"])

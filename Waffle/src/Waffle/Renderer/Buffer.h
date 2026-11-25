@@ -129,6 +129,11 @@ namespace Waffle {
 
 		virtual uint32_t GetCount() const = 0;
 
+		// Dynamic buffers (capacity-allocated, uploaded per frame) carry the index data.
+		virtual void SetData(const void* data, uint32_t size) = 0;
+
 		static Ref<IndexBuffer> Create(uint32_t* indecies, uint32_t count);
+		// Capacity-only allocation; fill it with SetData (dynamic batching).
+		static Ref<IndexBuffer> Create(uint32_t count);
 	};
 }

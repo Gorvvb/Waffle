@@ -68,6 +68,68 @@ public readonly unsafe struct Rigidbody2D
     }
 }
 
+/// <summary>Jolt 3D rigidbody view. Missing when the entity has no Rigidbody3DComponent.</summary>
+public readonly unsafe struct Rigidbody3D
+{
+    private readonly Entity _entity;
+    internal Rigidbody3D(Entity entity) => _entity = entity;
+
+    public Vector3 Velocity
+    {
+        get
+        {
+            float vx = 0, vy = 0, vz = 0;
+            NativeApi.GetLinearVelocity3D(_entity.Id, &vx, &vy, &vz);
+            return new Vector3(vx, vy, vz);
+        }
+        set => NativeApi.SetLinearVelocity3D(_entity.Id, value.X, value.Y, value.Z);
+    }
+
+    public Vector3 AngularVelocity
+    {
+        get
+        {
+            float wx = 0, wy = 0, wz = 0;
+            NativeApi.GetAngularVelocity3D(_entity.Id, &wx, &wy, &wz);
+            return new Vector3(wx, wy, wz);
+        }
+        set => NativeApi.SetAngularVelocity3D(_entity.Id, value.X, value.Y, value.Z);
+    }
+
+    public BodyType BodyType
+    {
+        get => (BodyType)NativeApi.GetBodyType3D(_entity.Id);
+        set => NativeApi.SetBodyType3D(_entity.Id, (int)value);
+    }
+
+    public void AddForce(Vector3 force) => NativeApi.AddForce3D(_entity.Id, force.X, force.Y, force.Z);
+    public void AddImpulse(Vector3 impulse) => NativeApi.AddImpulse3D(_entity.Id, impulse.X, impulse.Y, impulse.Z);
+    public void AddTorque(Vector3 torque) => NativeApi.AddTorque3D(_entity.Id, torque.X, torque.Y, torque.Z);
+}
+
+/// <summary>3D mesh view: color and alpha (the mesh itself is an editor-assigned asset).</summary>
+public readonly unsafe struct MeshRenderer
+{
+    private readonly Entity _entity;
+    internal MeshRenderer(Entity entity) => _entity = entity;
+
+    public Color Color
+    {
+        get
+        {
+            float r = 1, g = 1, b = 1, a = 1;
+            NativeApi.GetColor(_entity.Id, &r, &g, &b, &a);
+            return new Color(r, g, b, a);
+        }
+        set => NativeApi.SetColor(_entity.Id, value.R, value.G, value.B, value.A);
+    }
+
+    public float Alpha
+    {
+        set => NativeApi.SetAlpha(_entity.Id, value);
+    }
+}
+
 /// <summary>Transform view (position / rotation / scale, plus translate).</summary>
 public readonly unsafe struct Transform2D
 {

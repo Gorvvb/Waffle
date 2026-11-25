@@ -11,6 +11,12 @@
 class b2World;
 class b2Body;
 
+namespace JPH
+{
+	class PhysicsSystem;
+	class ContactListener;
+}
+
 #include "Waffle/Core/Ref.h"
 
 namespace Waffle {
@@ -31,9 +37,16 @@ namespace Waffle {
 
 		b2World* m_PhysicsWorld = nullptr;
 		std::unordered_map<b2Body*, uint32_t> m_BodyEntityMap;
+
+		// 3D physics (Jolt). The listener is owned and destroyed with the world.
+		JPH::PhysicsSystem* m_Physics3DWorld = nullptr;
+		JPH::ContactListener* m_Physics3DListener = nullptr;
+		std::unordered_map<uint32_t, uint32_t> m_Body3DEntityMap; // Jolt BodyID raw value -> entt entity
+
 		std::unordered_map<UUID, entt::entity> m_EntityMap; // fast UUID -> entity lookup
 
-		float m_GravityY = -9.8f;
+		// Shared by both physics worlds (2D uses the Y component).
+		glm::vec3 m_Gravity = { 0.0f, -9.81f, 0.0f };
 
 		float m_PhysicsAccumulator = 0.0f;
 		static constexpr float m_PhysicsFixedStep = 1.0f / 60.0f;
@@ -59,6 +72,17 @@ namespace Waffle {
 		// Creates the Box2D body/fixtures for an entity spawned mid-runtime; no-op otherwise.
 		void CreateRuntimePhysicsBody(Entity entity);
 
+		// Creates the Jolt body/shapes for an entity spawned mid-runtime; no-op otherwise.
+		void CreateRuntimePhysicsBody3D(Entity entity);
+
+		// Jolt closest-hit raycast in world space; false when nothing was hit within maxDistance.
+		bool Physics3DRaycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
+			uint32_t& outEntityID, glm::vec3& outHitPoint, glm::vec3& outNormal);
+
+		// True when the body is a sensor (trigger volume). Only valid OUTSIDE the physics step -
+		// takes a body lock, so contact callbacks must defer to the drain.
+		static bool Body3DIsSensor(Scene* scene, uint32_t rawBodyID);
+
 		int OnUpdateRuntime(Timestep ts);
 		void OnUpdateEditor(Timestep ts, EditorCamera& camera);
 		void OnViewportResize(uint32_t width, uint32_t height);
@@ -75,7 +99,8 @@ namespace Waffle {
 		uint32_t GetViewportWidth()  const { return m_ViewportWidth; }
 		uint32_t GetViewportHeight() const { return m_ViewportHeight; }
 
-		void SetGravity(float g) { m_GravityY = g; }
+		void SetGravity(const glm::vec3& g) { m_Gravity = g; }
+		const glm::vec3& GetGravity() const { return m_Gravity; }
 
 		// Show/hide an entity (DisabledComponent - same state as SetActive); skips render/scripts/physics.
 		void SetEntityHidden(Entity entity, bool hidden);
@@ -103,6 +128,9 @@ namespace Waffle {
 		b2World* GetPhysicsWorld() { return m_PhysicsWorld; }
 		std::unordered_map<b2Body*, uint32_t>& GetBodyEntityMap() { return m_BodyEntityMap; }
 
+		JPH::PhysicsSystem* GetPhysics3DWorld() { return m_Physics3DWorld; }
+		std::unordered_map<uint32_t, uint32_t>& GetBody3DEntityMap() { return m_Body3DEntityMap; }
+
 		entt::registry& GetRegistry() { return m_Registry; }
 	private:
 		Entity DuplicateEntityRecursive(Entity entity, Entity parent);
@@ -115,6 +143,9 @@ namespace Waffle {
 		// The single 2D render pass shared by the runtime and the editor viewport: gather, sort and draw.
 		// Caller owns the camera, BeginScene/EndScene and any animator pre-pass.
 		void GatherAndDrawRenderItems();
+		// The 3D render pass: submits scene lights, then draws every visible mesh (depth-tested).
+		// Runs before the 2D pass, inside the caller's Renderer3D BeginScene/EndScene.
+		void GatherAndDraw3DItems();
 		// Draws the camera's background image (if it has one) stretched over the camera plane.
 		void DrawCameraBackground(const CameraComponent& camComp, const glm::mat4& cameraTransform);
 

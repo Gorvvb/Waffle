@@ -209,6 +209,11 @@ namespace Waffle {
 		s_Data.Commands.back().ElementCount += vertexCount;
 	}
 
+	Ref<UniformBuffer> Renderer2D::GetCameraUniformBuffer()
+	{
+		return s_Data.CameraUniformBuffer;
+	}
+
 	// Returns the batch slot serving `texture`, binding it into a free slot when needed (flushing first when full).
 	float Renderer2D::FindOrAddTextureSlot(const Ref<Texture2D>& texture)
 	{

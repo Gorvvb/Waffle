@@ -347,6 +347,7 @@ namespace Waffle {
 
 	std::vector<uint32_t> CSharpScriptEngine::s_PendingDestroys;
 	std::vector<DelayedDestroy> CSharpScriptEngine::s_DelayedDestroys;
+	std::vector<Physics3DContactEvent> CSharpScriptEngine::s_Physics3DEvents;
 
 	std::vector<DebugDrawLine> CSharpScriptEngine::s_DebugLines;
 	std::vector<DebugDrawCircle> CSharpScriptEngine::s_DebugCircles;
@@ -589,12 +590,38 @@ namespace Waffle {
 	bool CSharpScriptEngine::CompileProjectScripts()
 	{
 		if (!s_Initialized || !s_ManagedCompileScripts)
+		{
+			WF_CORE_WARN("CSharpScriptEngine: cannot compile - scripting is not initialized");
 			return false;
+		}
 
 		if (s_AssetPath.empty())
+		{
+			WF_CORE_WARN("CSharpScriptEngine: cannot compile - asset path is not set");
 			return false;
+		}
 
 		std::filesystem::path sourcesDir = s_AssetPath / "Scripts";
+		if (std::filesystem::exists(sourcesDir))
+		{
+			// A project with an empty Scripts folder has nothing to compile - not an error.
+			// (Roslyn with zero sources errors out; play should simply proceed without scripts.)
+			bool hasSources = false;
+			std::error_code ec;
+			for (auto& entry : std::filesystem::directory_iterator(sourcesDir, ec))
+			{
+				if (!ec && entry.is_regular_file() && entry.path().extension() == ".cs")
+				{
+					hasSources = true;
+					break;
+				}
+			}
+			if (!hasSources)
+			{
+				WF_CORE_TRACE("CSharpScriptEngine: no .cs sources in '{0}' - nothing to compile", sourcesDir.string());
+				return true;
+			}
+		}
 		if (!std::filesystem::exists(sourcesDir))
 		{
 			// Packed export: no Assets/Scripts folder to compile - point the runtime at the prebuilt assembly.
@@ -898,6 +925,49 @@ namespace Waffle {
 	{
 		if (s_ContactListener && scene)
 			s_ContactListener->DrainEvents(scene);
+
+		if (!s_Physics3DEvents.empty())
+		{
+			// Swap so contacts produced by scripts append to the next batch, not the vector being iterated.
+			std::vector<Physics3DContactEvent> events = std::move(s_Physics3DEvents);
+			s_Physics3DEvents.clear();
+
+			// Bodies may be gone by now (end contacts of removed bodies) - skip unmapped ones.
+			auto resolve = [scene](uint32_t rawBodyID, uint32_t& outEntityID) -> bool
+			{
+				if (!scene || !scene->GetPhysics3DWorld())
+					return false;
+				auto it = scene->GetBody3DEntityMap().find(rawBodyID);
+				if (it == scene->GetBody3DEntityMap().end())
+					return false;
+				outEntityID = it->second;
+				return true;
+			};
+
+			if (s_ManagedCollisionEvent && scene)
+			{
+				for (const auto& ev : events)
+				{
+					uint32_t entityA = 0, entityB = 0;
+					if (!resolve(ev.RawA, entityA) || !resolve(ev.RawB, entityB))
+						continue;
+					if (!scene->GetRegistry().valid((entt::entity)entityA))
+						continue;
+					if (!scene->GetRegistry().all_of<ScriptComponent>((entt::entity)entityA))
+						continue;
+
+					// Sensor bodies fire trigger callbacks (no collision response) - mirrors the 2D listener.
+					bool sensor = Scene::Body3DIsSensor(scene, ev.RawA) || Scene::Body3DIsSensor(scene, ev.RawB);
+					int kind = sensor ? ev.TriggerKind : ev.CollisionKind;
+					s_ManagedCollisionEvent(entityA, entityB, kind);
+				}
+			}
+		}
+	}
+
+	void CSharpScriptEngine::QueuePhysics3DEvent(int collisionKind, int triggerKind, uint32_t rawBodyA, uint32_t rawBodyB)
+	{
+		s_Physics3DEvents.push_back({ collisionKind, triggerKind, rawBodyA, rawBodyB });
 	}
 
 	void CSharpScriptEngine::FireEnable(uint32_t entityId, bool enabled)

@@ -5,6 +5,7 @@
 #include "Waffle/Scripting/CSharpScriptEngine.h"
 #include "Waffle/Audio/AudioEngine.h"
 #include "Waffle/Renderer/Renderer2D.h"
+#include "Waffle/Renderer/Renderer3D.h"
 #include "Waffle/Renderer/UIRenderer.h"
 #include "Waffle/Renderer/Shader.h"
 #include "Waffle/Math/Math.h"
@@ -21,6 +22,35 @@
 
 #include <set>
 #include "box2d/b2_circle_shape.h"
+
+// Jolt 3D physics. Settings defines must match Waffle/vendor/JoltPhysics/premake5.lua
+// (mirrored in Waffle/premake5.lua) - they are inline-visible in every including TU.
+// Headers include at global scope (Jolt.h first); JPH:: types are used qualified.
+#include <Jolt/Jolt.h>
+
+JPH_SUPPRESS_WARNINGS
+
+#include <Jolt/RegisterTypes.h>
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Physics/PhysicsSettings.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Body/AllowedDOFs.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyActivationListener.h>
+#include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
+#include <Jolt/Physics/Collision/ObjectLayer.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 
 namespace Waffle {
 
@@ -49,6 +79,101 @@ namespace Waffle {
 			return nullptr;
 
 		return ShaderLibrary::Get().Load(resolved.string());
+	}
+
+	// --- 3D physics (Jolt) ---------------------------------------------------------------
+
+	namespace
+	{
+		// Two-layer setup straight from Jolt's HelloWorld: static and dynamic bodies.
+		namespace Physics3DLayers
+		{
+			constexpr JPH::ObjectLayer NON_MOVING = 0;
+			constexpr JPH::ObjectLayer MOVING = 1;
+			constexpr JPH::ObjectLayer NUM_LAYERS = 2;
+		}
+
+		class WaffleBroadPhaseLayerInterface : public JPH::BroadPhaseLayerInterface
+		{
+		public:
+			WaffleBroadPhaseLayerInterface()
+			{
+				mLayerToBroadPhase[Physics3DLayers::NON_MOVING] = JPH::BroadPhaseLayer(0);
+				mLayerToBroadPhase[Physics3DLayers::MOVING] = JPH::BroadPhaseLayer(1);
+			}
+
+			JPH::uint GetNumBroadPhaseLayers() const override { return 2; }
+
+			JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer inLayer) const override
+			{
+				WF_CORE_ASSERT(inLayer < Physics3DLayers::NUM_LAYERS, "Invalid Jolt object layer");
+				return mLayerToBroadPhase[inLayer];
+			}
+
+			const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer inLayer) const override
+			{
+				return (JPH::BroadPhaseLayer::Type)inLayer == 0 ? "NON_MOVING" : "MOVING";
+			}
+
+		private:
+			JPH::BroadPhaseLayer mLayerToBroadPhase[Physics3DLayers::NUM_LAYERS]{};
+		};
+
+		class WaffleObjectVsBroadPhaseFilter : public JPH::ObjectVsBroadPhaseLayerFilter
+		{
+		public:
+			bool ShouldCollide(JPH::ObjectLayer, JPH::BroadPhaseLayer) const override { return true; }
+		};
+
+		class WaffleObjectLayerPairFilter : public JPH::ObjectLayerPairFilter
+		{
+		public:
+			bool ShouldCollide(JPH::ObjectLayer inA, JPH::ObjectLayer inB) const override
+			{
+				// Static geometry does not collide with other static geometry.
+				switch (inA)
+				{
+				case Physics3DLayers::NON_MOVING: return inB == Physics3DLayers::MOVING;
+				case Physics3DLayers::MOVING:     return true;
+				default:                          return false;
+				}
+			}
+		};
+
+		// One-time per-process Jolt registration (allocator + factory + types).
+		void InitJoltEngine()
+		{
+			static bool s_Initialized = false;
+			if (s_Initialized)
+				return;
+			JPH::RegisterDefaultAllocator();
+			JPH::Factory::sInstance = new JPH::Factory();
+			JPH::RegisterTypes();
+			s_Initialized = true;
+		}
+
+		// Queues collision/trigger events for the C# script engine; drained after each step.
+		// Callbacks queue RAW body ids only - Jolt holds body locks during the step, so entity
+		// and sensor resolution is deferred to the drain (see CSharpScriptEngine::DrainCollisionEvents).
+		class Physics3DContactListener : public JPH::ContactListener
+		{
+		public:
+			void OnContactAdded(const JPH::Body& inBody1, const JPH::Body& inBody2,
+				const JPH::ContactManifold&, JPH::ContactSettings&) override
+			{
+				CSharpScriptEngine::QueuePhysics3DEvent(
+					CSharpScriptHost::Contact_CollisionBegin3D, CSharpScriptHost::Contact_TriggerBegin3D,
+					inBody1.GetID().GetIndexAndSequenceNumber(), inBody2.GetID().GetIndexAndSequenceNumber());
+			}
+
+			void OnContactRemoved(const JPH::SubShapeIDPair& inSubShapePair) override
+			{
+				CSharpScriptEngine::QueuePhysics3DEvent(
+					CSharpScriptHost::Contact_CollisionEnd3D, CSharpScriptHost::Contact_TriggerEnd3D,
+					inSubShapePair.GetBody1ID().GetIndexAndSequenceNumber(),
+					inSubShapePair.GetBody2ID().GetIndexAndSequenceNumber());
+			}
+		};
 	}
 
 	static b2BodyType Rigid2DTypeToBox2DBody(Rigidbody2DComponent::BodyType bodyType)
@@ -342,6 +467,20 @@ namespace Waffle {
 			}
 		}
 
+		if (m_Physics3DWorld && entity.HasComponent<Rigidbody3DComponent>())
+		{
+			auto& rb3d = entity.GetComponent<Rigidbody3DComponent>();
+			if (rb3d.RuntimeBody)
+			{
+				JPH::BodyID bodyID((uint32_t)(uintptr_t)rb3d.RuntimeBody);
+				m_Body3DEntityMap.erase(bodyID.GetIndexAndSequenceNumber());
+				JPH::BodyInterface& bodyInterface = m_Physics3DWorld->GetBodyInterface();
+				bodyInterface.RemoveBody(bodyID);
+				bodyInterface.DestroyBody(bodyID);
+				rb3d.RuntimeBody = nullptr;
+			}
+		}
+
 		if (entity.HasComponent<IDComponent>())
 			m_EntityMap.erase(entity.GetComponent<IDComponent>().ID);
 		m_Registry.destroy(entity);
@@ -352,7 +491,7 @@ namespace Waffle {
 		m_IsRunning = true;
 		// Stop -> start on the same scene must not replay leftover time as catch-up physics steps.
 		m_PhysicsAccumulator = 0.0f;
-		m_PhysicsWorld = new b2World({ 0.0f, m_GravityY });
+		m_PhysicsWorld = new b2World({ 0.0f, m_Gravity.y });
 		m_BodyEntityMap.clear();
 
 		auto view = m_Registry.view<Rigidbody2DComponent>();
@@ -434,6 +573,44 @@ namespace Waffle {
 				col.RuntimeBody = body;
 			}
 		}
+
+		// 3D physics (Jolt)
+		InitJoltEngine();
+		if (m_Physics3DWorld)
+		{
+			// Stale pointers may survive from a previous run (the world was deleted).
+			auto view = m_Registry.view<Rigidbody3DComponent>();
+			for (auto e : view)
+				view.get<Rigidbody3DComponent>(e).RuntimeBody = nullptr;
+			delete m_Physics3DWorld;
+			m_Physics3DWorld = nullptr;
+		}
+		m_Body3DEntityMap.clear();
+
+		{
+			static WaffleBroadPhaseLayerInterface s_BroadPhaseLayerInterface;
+			static WaffleObjectVsBroadPhaseFilter s_ObjectVsBroadPhaseFilter;
+			static WaffleObjectLayerPairFilter s_ObjectLayerPairFilter;
+
+			m_Physics3DWorld = new JPH::PhysicsSystem();
+			m_Physics3DWorld->Init(1024, 0, 1024 * 4, 1024,
+				s_BroadPhaseLayerInterface, s_ObjectVsBroadPhaseFilter, s_ObjectLayerPairFilter);
+			m_Physics3DWorld->SetGravity(JPH::Vec3(m_Gravity.x, m_Gravity.y, m_Gravity.z));
+			m_Physics3DListener = new Physics3DContactListener();
+			m_Physics3DWorld->SetContactListener(m_Physics3DListener);
+		}
+
+		{
+			auto view = m_Registry.view<Rigidbody3DComponent>();
+			for (auto e : view)
+			{
+				view.get<Rigidbody3DComponent>(e).RuntimeBody = nullptr;
+				CreateRuntimePhysicsBody3D(Entity{ e, this });
+			}
+		}
+
+		// Bulk body creation - only needs to happen once per runtime start.
+		m_Physics3DWorld->OptimizeBroadPhase();
 
 		CSharpScriptEngine::OnRuntimeStart(this);
 	}
@@ -546,6 +723,186 @@ namespace Waffle {
 			}
 	}
 
+	// Creates the Jolt body/shapes; safe for mid-runtime spawns, no-op if no world or body exists.
+	void Scene::CreateRuntimePhysicsBody3D(Entity entity)
+	{
+		if (!m_Physics3DWorld || !entity || !entity.HasComponent<Rigidbody3DComponent>() || !entity.HasComponent<TransformComponent>())
+			return;
+
+		auto& rb3d = entity.GetComponent<Rigidbody3DComponent>();
+		if (rb3d.RuntimeBody)
+			return;
+
+		auto& transform = entity.GetComponent<TransformComponent>();
+
+		// Physics operates in world space, so parented bodies start at their world transform.
+		glm::vec3 worldTranslation, worldRotation, worldScale;
+		worldTranslation = transform.Translation;
+		worldRotation = transform.Rotation;
+		worldScale = transform.Scale; // fall back to local if decompose fails
+		Math::DecomposeTransform(GetWorldTransform(entity), worldTranslation, worldRotation, worldScale);
+		for (int i = 0; i < 3; i++)
+			worldScale[i] = glm::max(worldScale[i], 0.001f);
+		const float averageScale = (worldScale.x + worldScale.y + worldScale.z) / 3.0f;
+
+		// One body per rigidbody: every collider present becomes a translated sub-shape.
+		// Friction/restitution/sensor are body-level in Jolt - taken from the first collider.
+		//
+		// IMPORTANT: shapes must be HEAP objects held by Refs. CompoundShapeSettings::AddShape
+		// stores an OWNING RefConst - if a STACK settings object is passed, the compound's
+		// Release() eventually calls `delete` on the stack address (heap corruption).
+		JPH::Array<JPH::Ref<JPH::Shape>> subShapes;
+		JPH::StaticCompoundShapeSettings shapeSettings; // only consumed when several colliders combine
+		int shapeCount = 0;
+		float friction = 0.5f;
+		float restitution = 0.0f;
+		bool isTrigger = false;
+
+		if (entity.HasComponent<BoxCollider3DComponent>())
+		{
+			auto& box = entity.GetComponent<BoxCollider3DComponent>();
+			subShapes.push_back(new JPH::BoxShape(JPH::Vec3(
+				box.HalfSize.x * worldScale.x, box.HalfSize.y * worldScale.y, box.HalfSize.z * worldScale.z)));
+			shapeSettings.AddShape(JPH::Vec3(
+				box.Offset.x * worldScale.x, box.Offset.y * worldScale.y, box.Offset.z * worldScale.z),
+				JPH::Quat::sIdentity(), subShapes.back().GetPtr());
+			friction = box.Friction;
+			restitution = box.Restitution;
+			isTrigger |= box.IsTrigger;
+			shapeCount++;
+		}
+		if (entity.HasComponent<SphereCollider3DComponent>())
+		{
+			auto& sphere = entity.GetComponent<SphereCollider3DComponent>();
+			subShapes.push_back(new JPH::SphereShape(sphere.Radius * averageScale));
+			shapeSettings.AddShape(JPH::Vec3(
+				sphere.Offset.x * worldScale.x, sphere.Offset.y * worldScale.y, sphere.Offset.z * worldScale.z),
+				JPH::Quat::sIdentity(), subShapes.back().GetPtr());
+			if (shapeCount == 0)
+			{
+				friction = sphere.Friction;
+				restitution = sphere.Restitution;
+			}
+			isTrigger |= sphere.IsTrigger;
+			shapeCount++;
+		}
+		if (entity.HasComponent<CapsuleCollider3DComponent>())
+		{
+			auto& capsule = entity.GetComponent<CapsuleCollider3DComponent>();
+			subShapes.push_back(new JPH::CapsuleShape(capsule.Height * 0.5f * averageScale, capsule.Radius * averageScale));
+			shapeSettings.AddShape(JPH::Vec3(
+				capsule.Offset.x * worldScale.x, capsule.Offset.y * worldScale.y, capsule.Offset.z * worldScale.z),
+				JPH::Quat::sIdentity(), subShapes.back().GetPtr());
+			if (shapeCount == 0)
+			{
+				friction = capsule.Friction;
+				restitution = capsule.Restitution;
+			}
+			isTrigger |= capsule.IsTrigger;
+			shapeCount++;
+		}
+
+		// The body's shape: the single collider directly, a compound of all of them, or a
+		// default box from the transform scale when no collider is present (mirrors 2D).
+		JPH::Ref<JPH::Shape> bodyShape;
+		if (shapeCount == 1)
+			bodyShape = subShapes.front();
+		else if (shapeCount > 1)
+			bodyShape = shapeSettings.Create().Get();
+		else
+			bodyShape = new JPH::BoxShape(JPH::Vec3(
+				0.5f * worldScale.x, 0.5f * worldScale.y, 0.5f * worldScale.z));
+
+		JPH::EMotionType motionType = JPH::EMotionType::Static;
+		JPH::ObjectLayer objectLayer = Physics3DLayers::NON_MOVING;
+		switch (rb3d.Type)
+		{
+		case Rigidbody3DComponent::BodyType::Dynamic:
+			motionType = JPH::EMotionType::Dynamic;
+			objectLayer = Physics3DLayers::MOVING;
+			break;
+		case Rigidbody3DComponent::BodyType::Kinematic:
+			motionType = JPH::EMotionType::Kinematic;
+			objectLayer = Physics3DLayers::MOVING;
+			break;
+		default:
+			break;
+		}
+
+		const glm::quat rotationQuat(worldRotation);
+		JPH::BodyCreationSettings settings(bodyShape.GetPtr(),
+			JPH::RVec3(worldTranslation.x, worldTranslation.y, worldTranslation.z),
+			JPH::Quat(rotationQuat.x, rotationQuat.y, rotationQuat.z, rotationQuat.w),
+			motionType, objectLayer);
+
+		settings.mFriction = friction;
+		settings.mRestitution = restitution;
+		settings.mIsSensor = isTrigger;
+		settings.mLinearDamping = rb3d.LinearDamping;
+		settings.mAngularDamping = rb3d.AngularDamping;
+		if (rb3d.FixedRotation)
+			settings.mAllowedDOFs = JPH::EAllowedDOFs::TranslationX | JPH::EAllowedDOFs::TranslationY | JPH::EAllowedDOFs::TranslationZ;
+		if (rb3d.Type == Rigidbody3DComponent::BodyType::Dynamic && rb3d.Mass > 0.0f)
+		{
+			settings.mMassPropertiesOverride.mMass = rb3d.Mass;
+			settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+		}
+
+		JPH::BodyInterface& bodyInterface = m_Physics3DWorld->GetBodyInterface();
+		JPH::BodyID bodyID = bodyInterface.CreateAndAddBody(settings,
+			(rb3d.Type == Rigidbody3DComponent::BodyType::Static) ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+
+		rb3d.RuntimeBody = (void*)(uintptr_t)bodyID.GetIndexAndSequenceNumber();
+		m_Body3DEntityMap[bodyID.GetIndexAndSequenceNumber()] = (uint32_t)(entt::entity)entity;
+	}
+
+	// True when the body is a sensor (trigger volume). Only valid OUTSIDE the physics step.
+	bool Scene::Body3DIsSensor(Scene* scene, uint32_t rawBodyID)
+	{
+		JPH::PhysicsSystem* system = scene->GetPhysics3DWorld();
+		if (!system)
+			return false;
+		JPH::BodyLockRead lock(system->GetBodyLockInterface(), JPH::BodyID(rawBodyID));
+		if (!lock.SucceededAndIsInBroadPhase())
+			return false;
+		return lock.GetBody().IsSensor();
+	}
+
+	// Jolt closest-hit raycast in world space; false when nothing was hit within maxDistance.
+	bool Scene::Physics3DRaycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
+		uint32_t& outEntityID, glm::vec3& outHitPoint, glm::vec3& outNormal)
+	{
+		outEntityID = std::numeric_limits<uint32_t>::max();
+		outHitPoint = glm::vec3(0.0f);
+		outNormal = glm::vec3(0.0f, 1.0f, 0.0f);
+		if (!m_Physics3DWorld)
+			return false;
+
+		JPH::RRayCast ray(
+			JPH::RVec3(origin.x, origin.y, origin.z),
+			JPH::Vec3(direction.x, direction.y, direction.z) * maxDistance);
+
+		JPH::RayCastResult hit;
+		if (!m_Physics3DWorld->GetNarrowPhaseQuery().CastRay(ray, hit))
+			return false;
+
+		JPH::RVec3 hitPosition = ray.mOrigin + ray.mDirection * hit.mFraction;
+		outHitPoint = glm::vec3(hitPosition.GetX(), hitPosition.GetY(), hitPosition.GetZ());
+
+		JPH::BodyLockRead lock(m_Physics3DWorld->GetBodyLockInterface(), hit.mBodyID);
+		if (lock.SucceededAndIsInBroadPhase())
+		{
+			const JPH::Body& body = lock.GetBody();
+			JPH::Vec3 normal = body.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosition);
+			outNormal = glm::vec3(normal.GetX(), normal.GetY(), normal.GetZ());
+
+			auto it = m_Body3DEntityMap.find(hit.mBodyID.GetIndexAndSequenceNumber());
+			if (it != m_Body3DEntityMap.end())
+				outEntityID = it->second;
+		}
+		return true;
+	}
+
 	void Scene::OnRuntimeStop()
 	{
 		m_IsRunning = false;
@@ -570,6 +927,18 @@ namespace Waffle {
 
 		delete m_PhysicsWorld;
 		m_PhysicsWorld = nullptr;
+
+		// 3D physics (Jolt): release the world, then wipe the stale body pointers.
+		delete m_Physics3DListener;
+		m_Physics3DListener = nullptr;
+		delete m_Physics3DWorld;
+		m_Physics3DWorld = nullptr;
+		m_Body3DEntityMap.clear();
+		{
+			auto view = m_Registry.view<Rigidbody3DComponent>();
+			for (auto e : view)
+				view.get<Rigidbody3DComponent>(e).RuntimeBody = nullptr;
+		}
 	}
 
 	int Scene::OnUpdateRuntime(Timestep ts)
@@ -608,41 +977,71 @@ namespace Waffle {
 					DestroyEntity(entity);
 			}
 
-				// Physics
-				if (m_PhysicsWorld)
-				{
-					const int32_t velocityIterations = 6;
-					const int32_t positionIterations = 2;
-
-					m_PhysicsAccumulator += ts;
-					if (m_PhysicsAccumulator > 0.2f)
-						m_PhysicsAccumulator = 0.2f;
-
-					while (m_PhysicsAccumulator >= m_PhysicsFixedStep)
+					// Physics
+					if (m_PhysicsWorld || m_Physics3DWorld)
 					{
-						// Snapshot the pre-step body state for render interpolation (see sync below).
+						const int32_t velocityIterations = 6;
+						const int32_t positionIterations = 2;
+
+						m_PhysicsAccumulator += ts;
+						if (m_PhysicsAccumulator > 0.2f)
+							m_PhysicsAccumulator = 0.2f;
+
+						while (m_PhysicsAccumulator >= m_PhysicsFixedStep)
 						{
-							auto rbView = m_Registry.view<Rigidbody2DComponent>();
-							for (auto pe : rbView)
+							// Snapshot the pre-step body state for render interpolation (see sync below).
 							{
-								auto& prb = rbView.get<Rigidbody2DComponent>(pe);
-								b2Body* pb = (b2Body*)prb.RuntimeBody;
-								if (pb)
+								auto rbView = m_Registry.view<Rigidbody2DComponent>();
+								for (auto pe : rbView)
 								{
-									prb.RuntimePrevPosition = { pb->GetPosition().x, pb->GetPosition().y };
-									prb.RuntimePrevAngle = pb->GetAngle();
+									auto& prb = rbView.get<Rigidbody2DComponent>(pe);
+									b2Body* pb = (b2Body*)prb.RuntimeBody;
+									if (pb)
+									{
+										prb.RuntimePrevPosition = { pb->GetPosition().x, pb->GetPosition().y };
+										prb.RuntimePrevAngle = pb->GetAngle();
+										prb.RuntimePrevValid = true;
+									}
+								}
+							}
+							if (m_Physics3DWorld)
+							{
+								auto rb3DView = m_Registry.view<Rigidbody3DComponent>();
+								for (auto pe : rb3DView)
+								{
+									auto& prb = rb3DView.get<Rigidbody3DComponent>(pe);
+									if (!prb.RuntimeBody)
+										continue;
+									JPH::BodyLockRead lock(m_Physics3DWorld->GetBodyLockInterface(),
+										JPH::BodyID((uint32_t)(uintptr_t)prb.RuntimeBody));
+									if (!lock.SucceededAndIsInBroadPhase())
+										continue;
+									const JPH::Body& body = lock.GetBody();
+									JPH::RVec3 pos = body.GetPosition();
+									JPH::Quat rot = body.GetRotation();
+									prb.RuntimePrevPosition = { pos.GetX(), pos.GetY(), pos.GetZ() };
+									glm::quat quat(rot.GetW(), rot.GetX(), rot.GetY(), rot.GetZ());
+									prb.RuntimePrevRotation = glm::eulerAngles(quat);
 									prb.RuntimePrevValid = true;
 								}
 							}
+
+							m_PhysicsWorld->Step(m_PhysicsFixedStep, velocityIterations, positionIterations);
+
+							if (m_Physics3DWorld)
+							{
+								JPH::TempAllocatorMalloc tempAllocator;
+								// NOTE: the default ctor leaves the job system uninitialized - Init is required.
+								JPH::JobSystemSingleThreaded jobSystem(1024);
+								m_Physics3DWorld->Update(m_PhysicsFixedStep, 1, &tempAllocator, &jobSystem);
+							}
+
+							m_PhysicsAccumulator -= m_PhysicsFixedStep;
+
+							// Dispatch collision/trigger Lua callbacks AFTER the step - queued during Step, never inside it.
+							CSharpScriptEngine::DrainCollisionEvents(this);
 						}
-
-						m_PhysicsWorld->Step(m_PhysicsFixedStep, velocityIterations, positionIterations);
-						m_PhysicsAccumulator -= m_PhysicsFixedStep;
-
-						// Dispatch collision/trigger Lua callbacks AFTER the step - queued during Step, never inside it.
-						CSharpScriptEngine::DrainCollisionEvents(this);
 					}
-				}
 
 				auto view = m_Registry.view<Rigidbody2DComponent>();
 				for (auto e : view)
@@ -704,6 +1103,77 @@ namespace Waffle {
 					}
 				}
 
+				// 3D physics sync: write Jolt body transforms back (full translation + rotation).
+				auto view3D = m_Registry.view<Rigidbody3DComponent>();
+				for (auto e : view3D)
+				{
+					Entity entity = { e, this };
+					// The hierarchy panel allows removing Transform from a rigidbody - don't crash the sync.
+					if (!entity.HasComponent<TransformComponent>())
+						continue;
+					auto& transform = entity.GetComponent<TransformComponent>();
+					auto& rb3d = entity.GetComponent<Rigidbody3DComponent>();
+
+					if (!rb3d.RuntimeBody)
+					{
+						if (!m_Physics3DWorld)
+							continue;
+						// Spawned mid-runtime (e.g. prefab from a script) - create the body now, don't crash.
+						CreateRuntimePhysicsBody3D(entity);
+						if (!rb3d.RuntimeBody)
+							continue;
+					}
+
+					JPH::BodyLockRead lock(m_Physics3DWorld->GetBodyLockInterface(),
+						JPH::BodyID((uint32_t)(uintptr_t)rb3d.RuntimeBody));
+					if (!lock.SucceededAndIsInBroadPhase())
+						continue;
+					const JPH::Body& body = lock.GetBody();
+					JPH::RVec3 pos = body.GetPosition();
+					JPH::Quat rot = body.GetRotation();
+					glm::quat quat(rot.GetW(), rot.GetX(), rot.GetY(), rot.GetZ());
+					glm::vec3 currentRotation = glm::eulerAngles(quat);
+					glm::vec3 renderPosition(pos.GetX(), pos.GetY(), pos.GetZ());
+					glm::vec3 renderRotation = currentRotation;
+
+					// Interpolate prev->current physics by the accumulator fraction so render lands between fixed steps.
+					if (rb3d.RuntimePrevValid && m_PhysicsFixedStep > 0.0f)
+					{
+						float alpha = glm::clamp(m_PhysicsAccumulator / m_PhysicsFixedStep, 0.0f, 1.0f);
+						renderPosition = rb3d.RuntimePrevPosition + (renderPosition - rb3d.RuntimePrevPosition) * alpha;
+						for (int axis = 0; axis < 3; axis++)
+						{
+							// Euler angles wrap at +-pi - take the shortest path, like the 2D angle lerp.
+							float delta = currentRotation[axis] - rb3d.RuntimePrevRotation[axis];
+							if (delta > glm::pi<float>())
+								delta -= glm::two_pi<float>();
+							else if (delta < -glm::pi<float>())
+								delta += glm::two_pi<float>();
+							renderRotation[axis] = rb3d.RuntimePrevRotation[axis] + delta * alpha;
+						}
+					}
+
+					// Physics reports world-space transforms; convert back to parent-relative local space.
+					Entity parent = GetParent(entity);
+					if (parent && parent.HasComponent<TransformComponent>())
+					{
+						glm::mat4 parentWorld = GetWorldTransform(parent);
+						glm::vec3 localPosition = glm::vec3(glm::inverse(parentWorld) * glm::vec4(renderPosition, 1.0f));
+
+						glm::vec3 pTrans, pRot, pScale;
+						if (!Math::DecomposeTransform(parentWorld, pTrans, pRot, pScale))
+							pRot = glm::vec3(0.0f);
+
+						transform.Translation = localPosition;
+						transform.Rotation = renderRotation - pRot;
+					}
+					else
+					{
+						transform.Translation = renderPosition;
+						transform.Rotation = renderRotation;
+					}
+				}
+
 				// Advance ALL animators here, not in the render loop - the render pass runs even while paused.
 				{
 					auto animatorView = m_Registry.view<AnimatorComponent>(entt::exclude<DisabledComponent>);
@@ -744,6 +1214,12 @@ namespace Waffle {
 
 		if (mainCamera)
 		{
+			// 3D first: EndScene flushes while the shared camera UBO still holds 3D data;
+			// the 2D BeginScene below rewrites it for the 2D pass.
+			Renderer3D::BeginScene(*mainCamera, cameraTransform);
+			GatherAndDraw3DItems();
+			Renderer3D::EndScene();
+
 			Renderer2D::BeginScene(*mainCamera, cameraTransform);
 
 			if (mainCameraComp)
@@ -837,6 +1313,11 @@ namespace Waffle {
 
 	void Scene::OnUpdateEditor(Timestep ts, EditorCamera& camera)
 	{
+		// 3D first (see the runtime pass for the shared camera UBO ordering note).
+		Renderer3D::BeginScene(camera);
+		GatherAndDraw3DItems();
+		Renderer3D::EndScene();
+
 		Renderer2D::BeginScene(camera);
 
 		// Advance animators for ALL entities (not just visible ones) before the culled gather.
@@ -880,6 +1361,76 @@ namespace Waffle {
 		glm::mat4 bgTransform = glm::translate(glm::mat4(1.0f), glm::vec3(camPos.x, camPos.y, -0.9f))
 			* glm::scale(glm::mat4(1.0f), glm::vec3(orthoSize * aspectRatio * 2.0f, orthoSize * 2.0f, 1.0f));
 		Renderer2D::DrawQuad(bgTransform, camComp.BackgroundImage, camComp.BackgroundTilingFactor);
+	}
+
+	// The 3D render pass: submits scene lights, then draws every visible mesh (depth-tested, unsorted).
+	void Scene::GatherAndDraw3DItems()
+	{
+		// Lights: one directional (first wins), then point and spot up to the UBO capacity.
+		SceneLightData lights;
+		auto lightView = m_Registry.view<TransformComponent, LightComponent>(entt::exclude<DisabledComponent>);
+		for (auto e : lightView)
+		{
+			auto [transform, light] = lightView.get<TransformComponent, LightComponent>(e);
+			const glm::vec3 direction = glm::quat(transform.Rotation) * glm::vec3(0.0f, 0.0f, -1.0f);
+			const glm::vec3 position(transform.Translation);
+
+			switch (light.Type)
+			{
+			case LightComponent::LightType::Directional:
+				if (lights.Directional.ColorAndEnabled.a == 0.0f)
+				{
+					lights.Directional.DirectionAndIntensity = { direction.x, direction.y, direction.z, light.Intensity };
+					lights.Directional.ColorAndEnabled = { light.Color.r, light.Color.g, light.Color.b, 1.0f };
+				}
+				break;
+			case LightComponent::LightType::Point:
+				if (lights.PointCount < (int)SceneLightData::MaxPointLights)
+				{
+					auto& point = lights.Points[lights.PointCount++];
+					point.PositionAndRadius = { position.x, position.y, position.z, light.Range };
+					point.ColorAndIntensity = { light.Color.r, light.Color.g, light.Color.b, light.Intensity };
+				}
+				break;
+			case LightComponent::LightType::Spot:
+				if (lights.SpotCount < (int)SceneLightData::MaxSpotLights)
+				{
+					auto& spot = lights.Spots[lights.SpotCount++];
+					spot.PositionAndRange = { position.x, position.y, position.z, light.Range };
+					spot.DirectionAndOuterCos = { direction.x, direction.y, direction.z, glm::cos(glm::radians(light.OuterConeAngleDeg)) };
+					// Intensity is premultiplied into the color - the packed vec4 only has room for rgb + innerCos.
+					spot.ColorInnerCosIntensity = {
+						light.Color.r * light.Intensity, light.Color.g * light.Intensity, light.Color.b * light.Intensity,
+						glm::cos(glm::radians(light.InnerConeAngleDeg)) };
+				}
+				break;
+			}
+		}
+		Renderer3D::SubmitLights(lights);
+
+		// Meshes: lazy-load handles, then draw with the entity id for editor picking.
+		auto meshView = m_Registry.view<TransformComponent, MeshRendererComponent>(entt::exclude<DisabledComponent>);
+		for (auto e : meshView)
+		{
+			auto& meshComp = meshView.get<MeshRendererComponent>(e);
+			if (meshComp.MeshPath.empty())
+				continue;
+			if (!meshComp.MeshHandle)
+				meshComp.MeshHandle = Mesh::Create(meshComp.MeshPath);
+			if (!meshComp.MeshHandle || !meshComp.MeshHandle->IsValid())
+				continue;
+			if (!meshComp.Texture && !meshComp.TexturePath.empty())
+				meshComp.Texture = Texture2D::Create(meshComp.TexturePath, meshComp.FilterMode);
+
+			MeshDrawParams params;
+			params.Color = meshComp.Color;
+			params.TilingFactor = meshComp.TilingFactor;
+			params.Shininess = meshComp.Shininess;
+			params.Texture = meshComp.Texture;
+
+			glm::mat4 worldTransform = GetWorldTransform(Entity{ e, this });
+			Renderer3D::DrawMesh(worldTransform, meshComp.MeshHandle, params, (int)(uint32_t)(entt::entity)e);
+		}
 	}
 
 	// The one 2D render pass, shared by the runtime and the editor viewport: gather visible sprites,
@@ -1150,6 +1701,24 @@ namespace Waffle {
 
 	template<>
 	void Scene::OnComponentAdded<PolygonCollider2DComponent>(Entity entity, PolygonCollider2DComponent& component) {}
+
+	template<>
+	void Scene::OnComponentAdded<MeshRendererComponent>(Entity entity, MeshRendererComponent& component) {}
+
+	template<>
+	void Scene::OnComponentAdded<LightComponent>(Entity entity, LightComponent& component) {}
+
+	template<>
+	void Scene::OnComponentAdded<Rigidbody3DComponent>(Entity entity, Rigidbody3DComponent& component) {}
+
+	template<>
+	void Scene::OnComponentAdded<BoxCollider3DComponent>(Entity entity, BoxCollider3DComponent& component) {}
+
+	template<>
+	void Scene::OnComponentAdded<SphereCollider3DComponent>(Entity entity, SphereCollider3DComponent& component) {}
+
+	template<>
+	void Scene::OnComponentAdded<CapsuleCollider3DComponent>(Entity entity, CapsuleCollider3DComponent& component) {}
 
 	template<>
 	void Scene::OnComponentAdded<UICanvasComponent>(Entity entity, UICanvasComponent& component) {}

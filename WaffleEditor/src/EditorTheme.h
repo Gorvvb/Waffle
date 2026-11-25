@@ -1,14 +1,13 @@
 #pragma once
 
 #include <imgui/imgui.h>
-#include <cstdio>
 #include <string>
 
 namespace Waffle::UI {
 
 	namespace Theme {
 
-		// Waffle amber, shared by primary actions and selection indicators.
+		// Brand accent (matches ImGuiLayer theme + Hub).
 		const ImVec4 Accent      = ImVec4(0.914f, 0.608f, 0.176f, 1.00f);
 		const ImVec4 AccentHover = ImVec4(0.965f, 0.690f, 0.278f, 1.00f);
 		const ImVec4 AccentWash  = ImVec4(0.914f, 0.608f, 0.176f, 0.14f);
@@ -33,45 +32,6 @@ namespace Waffle::UI {
 		const float Rounding = 6.0f;
 
 		inline ImU32 ToU32(const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c); }
-	}
-
-	// Editor-only styling: the runtime and Hub keep their own presentation.
-	inline void ApplyEditorTheme()
-	{
-		auto& style = ImGui::GetStyle();
-		style.WindowPadding = ImVec2(12, 12);
-		style.FramePadding = ImVec2(9, 5);
-		style.ItemSpacing = ImVec2(8, 7);
-		style.CellPadding = ImVec2(8, 6);
-		style.WindowMinSize = ImVec2(220, 120);
-		style.WindowRounding = 0;
-		style.ChildRounding = 5;
-		style.FrameRounding = 4;
-		style.PopupRounding = 8;
-		style.TabRounding = 4;
-		style.ScrollbarSize = 11;
-		style.FrameBorderSize = 0;
-		style.TabBarBorderSize = 1;
-		style.WindowTitleAlign = ImVec2(0, 0.5f);
-		auto& colors = style.Colors;
-		colors[ImGuiCol_WindowBg] = ImVec4(0.075f, 0.083f, 0.102f, 1);
-		colors[ImGuiCol_ChildBg] = ImVec4(0.086f, 0.095f, 0.115f, 1);
-		colors[ImGuiCol_PopupBg] = ImVec4(0.105f, 0.117f, 0.141f, 1);
-		colors[ImGuiCol_Border] = Theme::Border;
-		colors[ImGuiCol_FrameBg] = Theme::Panel;
-		colors[ImGuiCol_FrameBgHovered] = Theme::PanelAlt;
-		colors[ImGuiCol_Header] = Theme::AccentWash;
-		colors[ImGuiCol_HeaderActive] = ImVec4(Theme::Accent.x, Theme::Accent.y, Theme::Accent.z, 0.24f);
-		colors[ImGuiCol_TabSelected] = Theme::PanelAlt;
-		colors[ImGuiCol_TabSelectedOverline] = Theme::Accent;
-		colors[ImGuiCol_TabDimmedSelectedOverline] = Theme::TextFaint;
-		colors[ImGuiCol_DockingPreview] = ImVec4(Theme::Accent.x, Theme::Accent.y, Theme::Accent.z, 0.28f);
-	}
-
-	inline void Tooltip(const char* text)
-	{
-		if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled))
-			ImGui::SetTooltip("%s", text);
 	}
 
 	// Solid brand-accent button (primary action).
@@ -170,20 +130,15 @@ namespace Waffle::UI {
 	// Centred two-line empty state.
 	inline void EmptyState(const char* line1, const char* line2)
 	{
-		const ImVec2 region = ImGui::GetContentRegionAvail();
-		const float startX = ImGui::GetCursorPosX();
-		ImGui::Dummy(ImVec2(0, region.y * 0.22f));
-		auto line = [&](const char* text, const ImVec4& color) {
-			const float width = ImGui::CalcTextSize(text).x;
-			ImGui::SetCursorPosX(startX + (width < region.x ? (region.x - width) * 0.5f : 0));
-			ImGui::PushStyleColor(ImGuiCol_Text, color);
-			ImGui::PushTextWrapPos(startX + region.x);
-			ImGui::TextUnformatted(text);
-			ImGui::PopTextWrapPos();
-			ImGui::PopStyleColor();
-		};
-		line(line1, Theme::TextDim);
-		line(line2, Theme::TextFaint);
+		ImVec2 region = ImGui::GetContentRegionAvail();
+		ImVec2 s1 = ImGui::CalcTextSize(line1), s2 = ImGui::CalcTextSize(line2);
+		ImGui::Dummy(ImVec2(0, region.y * 0.30f));
+		ImGui::SetCursorPosX((region.x - s1.x) * 0.5f + ImGui::GetCursorPosX());
+		ImGui::SetWindowFontScale(1.18f);
+		ImGui::TextColored(Theme::TextDim, "%s", line1);
+		ImGui::SetWindowFontScale(1.0f);
+		ImGui::SetCursorPosX((region.x - s2.x) * 0.5f + ImGui::GetCursorPosX());
+		ImGui::TextColored(Theme::TextFaint, "%s", line2);
 	}
 
 }

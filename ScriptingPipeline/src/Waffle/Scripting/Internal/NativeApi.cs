@@ -83,6 +83,19 @@ internal static unsafe class NativeApi
     internal static delegate* unmanaged<float, float, float, uint, uint*, int, int> OverlapCircle;
     internal static delegate* unmanaged<float, float, float, float, uint, uint*, int, int> OverlapBox;
 
+    // physics 3D
+    internal static delegate* unmanaged<uint, float, float, float, void> SetLinearVelocity3D;
+    internal static delegate* unmanaged<uint, float*, float*, float*, void> GetLinearVelocity3D;
+    internal static delegate* unmanaged<uint, float, float, float, void> AddForce3D;
+    internal static delegate* unmanaged<uint, float, float, float, void> AddImpulse3D;
+    internal static delegate* unmanaged<uint, float, float, float, void> AddTorque3D;
+    internal static delegate* unmanaged<uint, float, float, float, void> SetAngularVelocity3D;
+    internal static delegate* unmanaged<uint, float*, float*, float*, void> GetAngularVelocity3D;
+    internal static delegate* unmanaged<uint, int, void> SetBodyType3D;
+    internal static delegate* unmanaged<uint, int> GetBodyType3D;
+    internal static delegate* unmanaged<float, float, float, float, float, float, float,
+        int*, float*, float*, float*, float*, float*, float*, int> Raycast3D;
+
     // visual
     internal static delegate* unmanaged<uint, float, float, float, float, void> SetColor;
     internal static delegate* unmanaged<uint, float*, float*, float*, float*, void> GetColor;
@@ -190,6 +203,18 @@ internal static unsafe class NativeApi
             int*, float*, float*, float*, float*, int>)fns->Raycast;
         OverlapCircle = (delegate* unmanaged<float, float, float, uint, uint*, int, int>)fns->OverlapCircle;
         OverlapBox = (delegate* unmanaged<float, float, float, float, uint, uint*, int, int>)fns->OverlapBox;
+
+        SetLinearVelocity3D = (delegate* unmanaged<uint, float, float, float, void>)fns->SetLinearVelocity3D;
+        GetLinearVelocity3D = (delegate* unmanaged<uint, float*, float*, float*, void>)fns->GetLinearVelocity3D;
+        AddForce3D = (delegate* unmanaged<uint, float, float, float, void>)fns->AddForce3D;
+        AddImpulse3D = (delegate* unmanaged<uint, float, float, float, void>)fns->AddImpulse3D;
+        AddTorque3D = (delegate* unmanaged<uint, float, float, float, void>)fns->AddTorque3D;
+        SetAngularVelocity3D = (delegate* unmanaged<uint, float, float, float, void>)fns->SetAngularVelocity3D;
+        GetAngularVelocity3D = (delegate* unmanaged<uint, float*, float*, float*, void>)fns->GetAngularVelocity3D;
+        SetBodyType3D = (delegate* unmanaged<uint, int, void>)fns->SetBodyType3D;
+        GetBodyType3D = (delegate* unmanaged<uint, int>)fns->GetBodyType3D;
+        Raycast3D = (delegate* unmanaged<float, float, float, float, float, float, float,
+            int*, float*, float*, float*, float*, float*, float*, int>)fns->Raycast3D;
 
         SetColor = (delegate* unmanaged<uint, float, float, float, float, void>)fns->SetColor;
         GetColor = (delegate* unmanaged<uint, float*, float*, float*, float*, void>)fns->GetColor;

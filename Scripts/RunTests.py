@@ -165,6 +165,8 @@ def run_engine_tests_for_backend(exe, backend):
                    "TEST PASS: coroutine: nested + WaitForSeconds",
                    "TEST PASS: particles: burst raises alive count",
                    "TEST PASS: physics: velocity roundtrip",
+                   "TEST PASS: physics3d: raycast hits the floor",
+                   "TEST PASS: physics3d: falling box settles on the floor",
                    "TEST PASS: ui: text set/get"]:
         expect(marker in log, f"feature marker missing: {marker}")
 

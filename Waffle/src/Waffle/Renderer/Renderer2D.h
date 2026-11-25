@@ -3,6 +3,7 @@
 #include "Texture.h"
 #include "SubTexture2D.h"
 #include "Shader.h"
+#include "UniformBuffer.h"
 
 #include "Waffle/Renderer/Camera.h"
 #include "Waffle/Renderer/EditorCamera.h"
@@ -25,6 +26,11 @@ namespace Waffle {
 		static void BeginScene(const EditorCamera& camera);
 		static void EndScene();
 		static void Flush();
+
+		// The binding-0 camera UBO, shared with Renderer3D. GL binds a UBO to its binding point
+		// once at creation, so both scene renderers must write the same buffer object (they never
+		// flush interleaved: each pass BeginScene-writes -> draws -> EndScene).
+		static Ref<UniformBuffer> GetCameraUniformBuffer();
 
 		static const Frustum2D& GetFrustum();
 		static bool IsVisibleInFrustum(const AABB2D& bounds);

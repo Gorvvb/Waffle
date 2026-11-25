@@ -15,7 +15,7 @@ WTEST(runtime_project_config_write_produces_readable_yaml)
 	config.Name = "TestGame";
 	config.StartScene = "Assets\\Scenes\\Main.waffle"; // backslashes must normalize on write
 	config.IconPath = "Assets/icon.png";
-	config.GravityY = -22.5f;
+	config.Gravity = { 0.5f, -22.5f, 1.25f };
 	config.Scenes = { "Assets\\Scenes\\Main.waffle", "Assets/Scenes/Second.waffle" };
 
 	EXPECT_TRUE(Waffle::WriteRuntimeProjectConfig(dir, config), "write must succeed");
@@ -28,7 +28,7 @@ WTEST(runtime_project_config_write_produces_readable_yaml)
 	std::string text = buffer.str();
 
 	EXPECT_TRUE(text.find("Name: TestGame") != std::string::npos, "name must be written");
-	EXPECT_TRUE(text.find("Gravity: -22.5") != std::string::npos, "gravity must be written");
+	EXPECT_TRUE(text.find("Gravity: [0.5, -22.5, 1.25]") != std::string::npos, "gravity sequence must be written");
 	EXPECT_TRUE(text.find("StartScene: Assets/Scenes/Main.waffle") != std::string::npos,
 		"start scene must be normalized to forward slashes");
 	EXPECT_TRUE(text.find("Assets/Scenes/Main.waffle") != std::string::npos, "scene 1 present");

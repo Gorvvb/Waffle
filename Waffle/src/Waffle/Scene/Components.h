@@ -4,6 +4,7 @@
 #include "Waffle/Core/UUID.h"
 #include "Waffle/Core/Log.h"
 #include "Waffle/Renderer/Texture.h"
+#include "Waffle/Renderer/Mesh.h"
 #include "Waffle/Renderer/SubTexture2D.h"
 #include "Waffle/Renderer/Font.h"
 #include "Waffle/Renderer/PostProcessing.h"
@@ -174,6 +175,39 @@ namespace Waffle {
 		CameraComponent(const CameraComponent&) = default;
 	};
 
+	// 3D
+
+	struct MeshRendererComponent
+	{
+		std::string MeshPath;                 // asset-relative .obj path; empty = no mesh
+		Ref<Mesh> MeshHandle;                 // lazily loaded from MeshPath (runtime + editor draw)
+
+		std::string TexturePath;              // optional albedo texture
+		Ref<Texture2D> Texture;
+		TextureFilter FilterMode = TextureFilter::Linear;
+
+		glm::vec4 Color{ 1.0f, 1.0f, 1.0f, 1.0f };
+		glm::vec2 TilingFactor = { 1.0f, 1.0f };
+		float Shininess = 32.0f;              // Blinn-Phong specular exponent
+
+		MeshRendererComponent() = default;
+		MeshRendererComponent(const MeshRendererComponent&) = default;
+	};
+
+	struct LightComponent
+	{
+		enum class LightType { Directional = 0, Point, Spot };
+		LightType Type = LightType::Point;
+		glm::vec3 Color = { 1.0f, 1.0f, 1.0f };
+		float Intensity = 1.0f;
+		float Range = 10.0f;                  // point & spot falloff radius
+		float InnerConeAngleDeg = 30.0f;      // spot full-brightness cone
+		float OuterConeAngleDeg = 45.0f;      // spot zero-brightness cone
+
+		LightComponent() = default;
+		LightComponent(const LightComponent&) = default;
+	};
+
 	// Physics
 
 	struct Rigidbody2DComponent
@@ -252,6 +286,76 @@ namespace Waffle {
 
 		PolygonCollider2DComponent() = default;
 		PolygonCollider2DComponent(const PolygonCollider2DComponent&) = default;
+	};
+
+	// 3D physics (Jolt)
+
+	struct Rigidbody3DComponent
+	{
+		enum class BodyType { Static = 0, Dynamic, Kinematic };
+		BodyType Type = BodyType::Static;
+		bool FixedRotation = false; // lock all angular degrees of freedom
+		// 0 = mass from collider density x volume (Jolt default)
+		float Mass = 0.0f;
+		float LinearDamping = 0.05f;
+		float AngularDamping = 0.05f;
+
+		// Storage for runtime
+		void* RuntimeBody = nullptr;
+
+		// Interpolation state (runtime only, not serialized): body state before the last step.
+		glm::vec3 RuntimePrevPosition{ 0.0f, 0.0f, 0.0f };
+		glm::vec3 RuntimePrevRotation{ 0.0f, 0.0f, 0.0f };
+		bool RuntimePrevValid = false;
+
+		Rigidbody3DComponent() = default;
+		Rigidbody3DComponent(const Rigidbody3DComponent&) = default;
+	};
+
+	struct BoxCollider3DComponent
+	{
+		glm::vec3 Offset = { 0.0f, 0.0f, 0.0f };
+		glm::vec3 HalfSize = { 0.5f, 0.5f, 0.5f };
+
+		float Density = 1.0f;
+		float Friction = 0.5f;
+		float Restitution = 0.0f; // Bounciness
+
+		bool IsTrigger = false; // Sensor: no collision response, fires 3D trigger callbacks
+
+		BoxCollider3DComponent() = default;
+		BoxCollider3DComponent(const BoxCollider3DComponent&) = default;
+	};
+
+	struct SphereCollider3DComponent
+	{
+		glm::vec3 Offset = { 0.0f, 0.0f, 0.0f };
+		float Radius = 0.5f;
+
+		float Density = 1.0f;
+		float Friction = 0.5f;
+		float Restitution = 0.0f;
+
+		bool IsTrigger = false;
+
+		SphereCollider3DComponent() = default;
+		SphereCollider3DComponent(const SphereCollider3DComponent&) = default;
+	};
+
+	struct CapsuleCollider3DComponent
+	{
+		glm::vec3 Offset = { 0.0f, 0.0f, 0.0f };
+		float Radius = 0.5f;
+		float Height = 1.0f; // Cylinder section height; total height = Height + 2 x Radius (Y axis)
+
+		float Density = 1.0f;
+		float Friction = 0.5f;
+		float Restitution = 0.0f;
+
+		bool IsTrigger = false;
+
+		CapsuleCollider3DComponent() = default;
+		CapsuleCollider3DComponent(const CapsuleCollider3DComponent&) = default;
 	};
 
 	// Marks an entity as inactive - skipped by the script engine and renderer.
@@ -914,10 +1018,16 @@ namespace Waffle {
 	X(SpriteRendererComponent) \
 	X(CircleRendererComponent) \
 	X(CameraComponent) \
+	X(MeshRendererComponent) \
+	X(LightComponent) \
 	X(Rigidbody2DComponent) \
 	X(BoxCollider2DComponent) \
 	X(CircleCollider2DComponent) \
 	X(PolygonCollider2DComponent) \
+	X(Rigidbody3DComponent) \
+	X(BoxCollider3DComponent) \
+	X(SphereCollider3DComponent) \
+	X(CapsuleCollider3DComponent) \
 	X(AnimatorComponent) \
 	X(ParticleSystemComponent) \
 	X(UICanvasComponent) \

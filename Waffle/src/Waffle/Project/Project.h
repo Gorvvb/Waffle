@@ -15,7 +15,7 @@ namespace Waffle {
 		std::string AssetDirectory = "Assets";
 		std::string StartScene = "Assets/Scenes/SampleScene.waffle";
 		std::vector<std::string> SceneList;
-		glm::vec2 Gravity = { 0.0f, -9.81f };
+		glm::vec3 Gravity = { 0.0f, -9.81f, 0.0f }; // 2D physics uses the Y component
 		std::string CustomIconPath;
 
 		// Non-serialized runtime properties

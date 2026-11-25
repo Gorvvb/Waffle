@@ -88,6 +88,54 @@ namespace {
 		particles.SortingLayer = 3;
 		particles.SortingOrder = 9;
 
+		auto& mesh = entity.AddComponent<MeshRendererComponent>();
+		mesh.MeshPath = "Models/cube.obj";
+		mesh.TexturePath = "Textures/albedo.png";
+		mesh.FilterMode = TextureFilter::Linear;
+		mesh.Color = glm::vec4(0.9f, 0.8f, 0.7f, 1.0f);
+		mesh.TilingFactor = glm::vec2(2.0f, 2.0f);
+		mesh.Shininess = 64.0f;
+
+		auto& light = entity.AddComponent<LightComponent>();
+		light.Type = LightComponent::LightType::Spot;
+		light.Color = glm::vec3(1.0f, 0.9f, 0.8f);
+		light.Intensity = 2.5f;
+		light.Range = 12.0f;
+		light.InnerConeAngleDeg = 25.0f;
+		light.OuterConeAngleDeg = 40.0f;
+
+		auto& rigidbody3D = entity.AddComponent<Rigidbody3DComponent>();
+		rigidbody3D.Type = Rigidbody3DComponent::BodyType::Dynamic;
+		rigidbody3D.FixedRotation = false;
+		rigidbody3D.Mass = 2.0f;
+		rigidbody3D.LinearDamping = 0.1f;
+		rigidbody3D.AngularDamping = 0.2f;
+
+		auto& box3D = entity.AddComponent<BoxCollider3DComponent>();
+		box3D.Offset = glm::vec3(0.1f, 0.2f, 0.3f);
+		box3D.HalfSize = glm::vec3(0.5f, 1.0f, 1.5f);
+		box3D.Density = 1.5f;
+		box3D.Friction = 0.45f;
+		box3D.Restitution = 0.2f;
+		box3D.IsTrigger = false;
+
+		auto& sphere3D = entity.AddComponent<SphereCollider3DComponent>();
+		sphere3D.Offset = glm::vec3(0.0f, 0.5f, 0.0f);
+		sphere3D.Radius = 0.75f;
+		sphere3D.Density = 0.8f;
+		sphere3D.Friction = 0.35f;
+		sphere3D.Restitution = 0.35f;
+		sphere3D.IsTrigger = false;
+
+		auto& capsule3D = entity.AddComponent<CapsuleCollider3DComponent>();
+		capsule3D.Offset = glm::vec3(0.0f, 1.0f, 0.0f);
+		capsule3D.Radius = 0.4f;
+		capsule3D.Height = 0.9f;
+		capsule3D.Density = 1.1f;
+		capsule3D.Friction = 0.5f;
+		capsule3D.Restitution = 0.05f;
+		capsule3D.IsTrigger = false;
+
 		return entity;
 	}
 
@@ -131,6 +179,22 @@ WTEST(scene_entity_serialization_round_trips_losslessly)
 	const auto& particles = restored.GetComponent<ParticleSystemComponent>();
 	EXPECT_NEAR(particles.SpawnRate, 42.0, 1e-6);
 	EXPECT_NEAR(particles.DirectionSpreadDeg, 90.0, 1e-6);
+
+	// 3D components
+	const auto& mesh = restored.GetComponent<MeshRendererComponent>();
+	EXPECT_TRUE(mesh.MeshPath == "Models/cube.obj", "mesh path must round-trip");
+	EXPECT_NEAR(mesh.Shininess, 64.0, 1e-6);
+	const auto& light = restored.GetComponent<LightComponent>();
+	EXPECT_TRUE(light.Type == LightComponent::LightType::Spot, "light type must round-trip");
+	EXPECT_NEAR(light.OuterConeAngleDeg, 40.0, 1e-6);
+	const auto& rigidbody3D = restored.GetComponent<Rigidbody3DComponent>();
+	EXPECT_TRUE(rigidbody3D.Type == Rigidbody3DComponent::BodyType::Dynamic, "3D body type must round-trip");
+	EXPECT_NEAR(rigidbody3D.Mass, 2.0, 1e-6);
+	const auto& box3D = restored.GetComponent<BoxCollider3DComponent>();
+	EXPECT_NEAR(box3D.HalfSize.y, 1.0, 1e-6);
+	EXPECT_NEAR(box3D.Friction, 0.45, 1e-6);
+	const auto& capsule3D = restored.GetComponent<CapsuleCollider3DComponent>();
+	EXPECT_NEAR(capsule3D.Height, 0.9, 1e-6);
 }
 
 WTEST(scene_restore_replaces_the_existing_entity_in_place)

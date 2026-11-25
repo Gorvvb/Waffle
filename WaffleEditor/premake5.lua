@@ -14,7 +14,8 @@ project "WaffleEditor"
 
 	defines
 	{
-		"YAML_CPP_STATIC_DEFINE"
+		"YAML_CPP_STATIC_DEFINE",
+		"NOMINMAX" -- windows.h min/max macros break glm::max in Components.h and friends
 	}
 
 	includedirs

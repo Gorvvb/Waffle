@@ -19,15 +19,11 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <imgui/imgui.h>
-#include <imgui/imgui_internal.h>
 #include <ImGuizmo.h>
 
 #include <yaml-cpp/yaml.h>
 #include <cstdio>
 #include <fstream>
-#include <algorithm>
-#include <cctype>
-#include <functional>
 
 namespace Waffle {
 
@@ -99,8 +95,6 @@ namespace Waffle {
 	{
 		WF_PROFILE_FUNCTION();
 
-		UI::ApplyEditorTheme();
-
 		// Route all spdlog and Lua script logs directly to in-editor ConsolePanel
 		Log::SetLogCallback([](int level, const std::string& msg) {
 			ConsoleMessage::Level lvl = ConsoleMessage::Level::Info;
@@ -112,6 +106,24 @@ namespace Waffle {
 
 			ConsolePanel::AddMessage(lvl, msg);
 		});
+
+		// Toolbar icons
+		m_IconPlay = Texture2D::Create("Resources/Icons/PlayButton.png", TextureFilter::Linear);
+		m_IconStop = Texture2D::Create("Resources/Icons/StopButton.png", TextureFilter::Linear);
+		m_IconPause = Texture2D::Create("Resources/Icons/PauseButton.png", TextureFilter::Linear);
+		m_IconStep = Texture2D::Create("Resources/Icons/StepButton.png", TextureFilter::Linear);
+		m_IconPauseInactive = Texture2D::Create("Resources/Icons/PauseButtonInactive.png", TextureFilter::Linear);
+		m_IconStepInactive = Texture2D::Create("Resources/Icons/StepButtonInactive.png", TextureFilter::Linear);
+
+		// Gizmo icons
+		m_IconNoGizmo = Texture2D::Create("Resources/Icons/Gizmos/NoGizmo.png", TextureFilter::Linear);
+		m_IconTransformGizmo = Texture2D::Create("Resources/Icons/Gizmos/TransformGizmo.png", TextureFilter::Linear);
+		m_IconRotationGizmo = Texture2D::Create("Resources/Icons/Gizmos/RotationGizmo.png", TextureFilter::Linear);
+		m_IconScaleGizmo = Texture2D::Create("Resources/Icons/Gizmos/ScaleGizmo.png", TextureFilter::Linear);
+		m_IconNoGizmoActive = Texture2D::Create("Resources/Icons/Gizmos/NoGizmoActive.png", TextureFilter::Linear);
+		m_IconTransformGizmoActive = Texture2D::Create("Resources/Icons/Gizmos/TransformGizmoActive.png", TextureFilter::Linear);
+		m_IconRotationGizmoActive = Texture2D::Create("Resources/Icons/Gizmos/RotationGizmoActive.png", TextureFilter::Linear);
+		m_IconScaleGizmoActive = Texture2D::Create("Resources/Icons/Gizmos/ScaleGizmoActive.png", TextureFilter::Linear);
 
 		// Framebuffer
 		FramebufferSpecification fbSpec;
@@ -148,6 +160,7 @@ namespace Waffle {
 		m_EditorCamera = EditorCamera(30.0f, 1.778f, 0.1f, 1000.0f);
 		Renderer2D::SetLineWidth(4.0f);
 		m_SceneHierarchyPanel.SetContext(m_ActiveScene);
+		m_SceneHierarchyPanel.SetSpawnPointProvider([this]() { return m_EditorCamera.GetFocalPoint(); });
 		m_ContentBrowserPanel.SetContext(m_ActiveScene);
 		m_AnimationEditorPanel.SetContext(m_ActiveScene);
 
@@ -240,7 +253,7 @@ namespace Waffle {
 		// Camera update (editor mode only)
 		if (m_SceneState == SceneState::Edit)
 		{
-			m_EditorCamera.OnUpdate(ts, m_ViewportHovered && !ImGui::GetIO().WantTextInput);
+			m_EditorCamera.OnUpdate(ts);
 		}
 
 		// Background script compile finished? Enter play.
@@ -253,6 +266,8 @@ namespace Waffle {
 				if (compileStatus == 1)
 					StartPlay();
 				// compileStatus == 0: stay in edit mode - the compile error is in the console.
+				else
+					WF_WARN("Play cancelled: script compilation failed - check the Console panel for details");
 			}
 		}
 
@@ -367,7 +382,7 @@ namespace Waffle {
 		static ImGuiDockNodeFlags dockspace_flags = ImGuiDockNodeFlags_None;
 
 		ImGuiWindowFlags window_flags =
-			ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+			ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoDocking;
 
 		if (opt_fullscreen)
 		{
@@ -397,7 +412,20 @@ namespace Waffle {
 			ImGui::PopStyleVar();
 		if (opt_fullscreen)
 			ImGui::PopStyleVar(2);
-		HandleShortcuts();
+
+		{
+			ImGuiIO& io = ImGui::GetIO();
+			ImGuiStyle& style = ImGui::GetStyle();
+			float       minWinSizeX = style.WindowMinSize.x;
+			style.WindowMinSize.x = 370.0f;
+
+			if (io.ConfigFlags & ImGuiConfigFlags_DockingEnable)
+			{
+				ImGuiID dockspace_id = ImGui::GetID("WaffleDockSpace");
+				ImGui::DockSpace(dockspace_id, ImVec2(0.0f, 0.0f), dockspace_flags);
+			}
+			style.WindowMinSize.x = minWinSizeX;
+		}
 
 		// Menu bar
 		if (ImGui::BeginMenuBar())
@@ -410,20 +438,9 @@ namespace Waffle {
 				if (ImGui::MenuItem("New Scene", "Ctrl+N"))       NewScene();
 				if (ImGui::MenuItem("Open Scene...", "Ctrl+O"))    OpenScene();
 				if (ImGui::MenuItem("Save Scene", "Ctrl+S"))       SaveScene();
-				if (ImGui::MenuItem("Save As...", "Ctrl+Shift+S", false, !m_InPrefabEditMode)) SaveSceneAs();
+				if (ImGui::MenuItem("Save As...", "Ctrl+Shift+S")) SaveSceneAs();
 				ImGui::Separator();
 				if (ImGui::MenuItem("Exit")) Application::Get().Close();
-				ImGui::EndMenu();
-			}
-
-			if (ImGui::BeginMenu("Edit"))
-			{
-				const bool editing = m_SceneState == SceneState::Edit;
-				if (ImGui::MenuItem("Undo", "Ctrl+Z", false, editing && UndoManager::CanUndo())) ApplyHistory(false);
-				if (ImGui::MenuItem("Redo", "Ctrl+Shift+Z", false, editing && UndoManager::CanRedo())) ApplyHistory(true);
-				ImGui::Separator();
-				if (ImGui::MenuItem("Duplicate Entity", "Ctrl+D", false, editing && (bool)m_SceneHierarchyPanel.GetSelectedEntity())) OnDuplicateEntity();
-				if (ImGui::MenuItem("Frame Selection", "F", false, editing && (bool)m_SceneHierarchyPanel.GetSelectedEntity())) FocusSelection();
 				ImGui::EndMenu();
 			}
 
@@ -434,10 +451,34 @@ namespace Waffle {
 				if (ImGui::MenuItem("Set Current as Default Template"))
 					SetCurrentProjectAsDefaultTemplate();
 				ImGui::Separator();
-				if (ImGui::MenuItem("Export..."))
+				if (ImGui::MenuItem("Export"))
 				{
 					PrepareExport();
-					m_ShowExportModal = true;
+
+					ProjectExporter::ExportOptions options;
+					std::string projName = m_ProjectName.empty() ? "MyGame" : m_ProjectName;
+					std::string appNameStr = m_ExportAppNameBuffer[0] != '\0'
+						? m_ExportAppNameBuffer : projName;
+
+					options.ProjectName = projName;
+					options.ProjectPath = m_ProjectPath.empty()
+						? std::filesystem::current_path()
+						: m_ProjectPath;
+					options.AppName = appNameStr;
+					options.CustomIconPath = m_ExportIconPathBuffer;
+					options.Gravity = m_ProjectGravity;
+
+					if (!m_SceneList.empty())
+						options.SelectedScenePath = m_SceneList[0].string();
+
+					for (const auto& p : m_SceneList)
+						options.SceneList.push_back(p.string());
+
+					std::string errorMsg;
+					if (ProjectExporter::ExportProject(options, errorMsg))
+						WF_CORE_INFO("Exported to {0}/Exports/{1}.exe", m_ProjectPath.empty() ? std::string("<project>") : m_ProjectPath.string(), appNameStr);
+					else
+						WF_CORE_ERROR("Export failed: {0}", errorMsg);
 				}
 				ImGui::EndMenu();
 			}
@@ -453,32 +494,15 @@ namespace Waffle {
 
 			if (ImGui::BeginMenu("Window"))
 			{
-				if (ImGui::MenuItem("Command Palette", "Ctrl+Shift+P")) m_ShowCommandPalette = true;
-				ImGui::Separator();
-				ImGui::MenuItem("Statistics", nullptr, &m_ShowStats);
 				ImGui::MenuItem("Settings", nullptr, &m_ShowSettingsPanel);
 				ImGui::MenuItem("AI Debugger", nullptr, &m_ShowAIDebugger);
 				ImGui::MenuItem("Animation Editor", nullptr, &m_ShowAnimationEditor);
 				ImGui::MenuItem("Spritesheet Editor", nullptr, &m_ShowSpritesheetEditor);
-				ImGui::Separator();
-				if (ImGui::MenuItem("Reset Workspace Layout")) m_ResetLayout = true;
 				ImGui::EndMenu();
 			}
 
 			ImGui::EndMenuBar();
 		}
-
-		UI_WorkspaceToolbar();
-		const ImVec2 dockSize(0, std::max(1.0f, ImGui::GetContentRegionAvail().y - 28.0f - ImGui::GetStyle().ItemSpacing.y));
-		const ImGuiID dockspaceID = ImGui::GetID("WaffleWorkspaceV2");
-		if (m_ResetLayout || !ImGui::DockBuilderGetNode(dockspaceID))
-		{
-			ResetWorkspaceLayout(dockspaceID, ImVec2(ImGui::GetContentRegionAvail().x, dockSize.y));
-			m_ResetLayout = false;
-		}
-		ImGui::DockSpace(dockspaceID, dockSize, dockspace_flags);
-		UI_Statusbar();
-		UI_CommandPalette();
 
 		// New Project modal
 		if (m_ShowNewProjectModal)
@@ -529,9 +553,7 @@ namespace Waffle {
 		UI_ExportModal();
 
 		// Stats
-		if (m_ShowStats)
-		{
-		ImGui::Begin("Stats", &m_ShowStats);
+		ImGui::Begin("Stats");
 		{
 			float frameTimeMs = m_fps * 1000.0f;
 			float fps = m_fps > 0.0f ? 1.0f / m_fps : 0.0f;
@@ -575,7 +597,6 @@ namespace Waffle {
 			ImGui::PopStyleColor();
 		}
 		ImGui::End();
-		}
 
 		m_SceneHierarchyPanel.OnImGuiRender();
 		m_ContentBrowserPanel.OnImGuiRender();
@@ -585,18 +606,20 @@ namespace Waffle {
 
 		// Viewport
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{ 0, 0 });
-		m_ViewportHovered = m_ViewportFocused = false;
-		Application::Get().GetImGuiLayer()->BlockEvents(true);
-		if (ImGui::Begin("Viewport"))
+		ImGui::Begin("Viewport");
 		{
-			// Tool controls occupy their own row, so clicking them never picks a scene entity.
-			UI_GizmoToolbar();
+			if (m_PendingPlayAfterCompile)
+			{
+				// Keep the editor alive while scripts compile in the background.
+				ImVec2 vpSize = ImGui::GetContentRegionAvail();
+				ImGui::SetCursorPos(ImVec2((ImGui::GetWindowSize().x - 220.0f) * 0.5f, 32.0f));
+				ImGui::TextColored(ImVec4(0.91f, 0.61f, 0.18f, 1.0f), "Compiling scripts...");
+				(void)vpSize;
+			}
 			ImVec2 mousePos = ImGui::GetMousePos();
 			ImVec2 cursorScreenPos = ImGui::GetCursorScreenPos();
 			ImVec2 viewportSize = ImGui::GetContentRegionAvail();
 
-			if (viewportSize.x >= 1.0f && viewportSize.y >= 1.0f)
-			{
 			m_ViewportSize = { viewportSize.x, viewportSize.y };
 
 			m_ViewportBounds[0] = { cursorScreenPos.x, cursorScreenPos.y };
@@ -609,10 +632,9 @@ namespace Waffle {
 				  m_ViewportBounds[1].y - m_ViewportBounds[0].y });
 
 			m_ViewportFocused = ImGui::IsWindowFocused();
-			m_ViewportHovered = ImGui::IsWindowHovered() &&
-				mousePos.x >= m_ViewportBounds[0].x && mousePos.y >= m_ViewportBounds[0].y &&
-				mousePos.x < m_ViewportBounds[1].x && mousePos.y < m_ViewportBounds[1].y;
-			Application::Get().GetImGuiLayer()->BlockEvents(!m_ViewportHovered);
+			m_ViewportHovered = ImGui::IsWindowHovered();
+			Application::Get().GetImGuiLayer()->BlockEvents(
+				!m_ViewportFocused && !m_ViewportHovered);
 
 			// Live local viewport entity picking
 			float mx = mousePos.x - cursorScreenPos.x;
@@ -737,12 +759,11 @@ namespace Waffle {
 				ImGui::EndDragDropTarget();
 			}
 
+			// Gizmo toolbar (top-left of viewport)
+			UI_GizmoToolbar();
+
 			// Transform gizmos
 			Entity selectedEntity = m_SceneHierarchyPanel.GetSelectedEntity();
-			// Record the state before Manipulate applies its first movement.
-			if (!m_UndoGizmoActive && selectedEntity && m_SceneState == SceneState::Edit &&
-				m_GizmoType != -1 && m_ViewportHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-				UndoManager::CaptureBefore(selectedEntity);
 
 			// Collider edit mode: the gizmo drives the collider, not the transform (Translate = offset, Scale = size/radius); no rotate.
 			if (m_ColliderEditMode && selectedEntity && m_SceneState == SceneState::Edit)
@@ -955,7 +976,7 @@ namespace Waffle {
 				}
 			}
 
-			}
+			UI_Toolbar();
 		}
 		// Undo capture for gizmo edits: snapshot on grab, commit on release.
 		{
@@ -963,6 +984,7 @@ namespace Waffle {
 			bool gizmoBusy = ImGuizmo::IsUsing() && gizmoEntity && m_GizmoType != -1;
 			if (gizmoBusy && !m_UndoGizmoActive)
 			{
+				UndoManager::CaptureBefore(gizmoEntity);
 				m_UndoGizmoActive = true;
 			}
 			else if (!ImGuizmo::IsUsing() && m_UndoGizmoActive)
@@ -980,272 +1002,49 @@ namespace Waffle {
 
 	// UI sub-panels
 
-	void EditorLayer::ResetWorkspaceLayout(unsigned int dockspaceID, const ImVec2& size)
-	{
-		ImGui::DockBuilderRemoveNode(dockspaceID);
-		ImGui::DockBuilderAddNode(dockspaceID, ImGuiDockNodeFlags_DockSpace);
-		ImGui::DockBuilderSetNodeSize(dockspaceID, size);
-		ImGuiID center = dockspaceID;
-		ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.25f, nullptr, &center);
-		ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.23f, nullptr, &center);
-		ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.28f, nullptr, &center);
-		ImGui::DockBuilderDockWindow("Scene Hierarchy", left);
-		ImGui::DockBuilderDockWindow("Properties", right);
-		ImGui::DockBuilderDockWindow("Tile Palette", right);
-		ImGui::DockBuilderDockWindow("Settings", right);
-		ImGui::DockBuilderDockWindow("Stats", right);
-		ImGui::DockBuilderDockWindow("AI Debugger", right);
-		ImGui::DockBuilderDockWindow("Content Browser", bottom);
-		ImGui::DockBuilderDockWindow("Console", bottom);
-		ImGui::DockBuilderDockWindow("Animation Editor", bottom);
-		ImGui::DockBuilderDockWindow("Spritesheet Editor", center);
-		ImGui::DockBuilderDockWindow("Viewport", center);
-		ImGui::DockBuilderFinish(dockspaceID);
-	}
-
-	void EditorLayer::UI_WorkspaceToolbar()
-	{
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 7));
-		ImGui::BeginChild("Workspace toolbar", ImVec2(0, ImGui::GetFrameHeight() + 14), ImGuiChildFlags_AlwaysUseWindowPadding,
-			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-		const float toolbarWidth = ImGui::GetWindowWidth();
-		if (toolbarWidth >= 560)
-		{
-			const float contextWidth = std::max(100.0f, (toolbarWidth - 240) * 0.5f - 24);
-			ImGui::BeginChild("Project context", ImVec2(contextWidth, ImGui::GetFrameHeight()), ImGuiChildFlags_None,
-				ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-			ImGui::AlignTextToFramePadding();
-			ImGui::TextColored(UI::Theme::Accent, "WAFFLE");
-			if (toolbarWidth > 820)
-			{
-				ImGui::SameLine(0, 16);
-				ImGui::TextUnformatted(m_ProjectName.empty() ? "2D Workspace" : m_ProjectName.c_str());
-				if (toolbarWidth > 1100)
-				{
-					ImGui::SameLine();
-					ImGui::TextColored(UI::Theme::TextFaint, "/ %s", m_InPrefabEditMode ? m_PrefabEditPath.stem().string().c_str() : m_ActiveScene->GetName().c_str());
-				}
-			}
-			ImGui::EndChild();
-			ImGui::SameLine(0, 12);
-		}
-		UI_Toolbar();
-		if (toolbarWidth >= 380)
-		{
-			ImGui::SameLine();
-			ImGui::TextColored(m_SceneState == SceneState::Play ? UI::Theme::Success : UI::Theme::TextDim,
-				"%s", m_PendingPlayAfterCompile ? "Compiling..." : m_InPrefabEditMode ? "Prefab" :
-				m_SceneState == SceneState::Edit ? "Edit" : m_ActiveScene->IsPaused() ? "Paused" : "Playing");
-		}
-		if (toolbarWidth > 1120)
-		{
-			ImGui::SameLine();
-			ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + 12, ImGui::GetWindowWidth() - 290));
-			if (UI::GhostButton("Commands")) m_ShowCommandPalette = true;
-			UI::Tooltip("Find an editor action (Ctrl+Shift+P)");
-			ImGui::SameLine();
-			if (UI::GhostButton("Save")) SaveScene();
-			UI::Tooltip("Save scene or prefab (Ctrl+S)");
-			ImGui::SameLine();
-			if (UI::GhostButton("Export")) { PrepareExport(); m_ShowExportModal = true; }
-		}
-		ImGui::EndChild();
-		ImGui::PopStyleVar();
-	}
-
-	void EditorLayer::UI_Statusbar()
-	{
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 5));
-		ImGui::BeginChild("Workspace status", ImVec2(0, 28), ImGuiChildFlags_AlwaysUseWindowPadding,
-			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-		ImGui::TextColored(UI::Theme::TextDim, "%s", m_InPrefabEditMode ? m_PrefabEditPath.filename().string().c_str() :
-			m_EditorScenePath.empty() ? "Untitled scene" : m_EditorScenePath.filename().string().c_str());
-		if (ImGui::GetWindowWidth() > 700)
-		{
-			ImGui::SameLine();
-			ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + 20, ImGui::GetWindowWidth() - 430));
-			ImGui::TextColored(UI::Theme::TextFaint, "%s   |   %.0f FPS   |   %d x %d   |   Ctrl+Shift+P",
-				Renderer::GetAPI() == RendererAPI::API::OpenGL ? "OpenGL" : "Vulkan",
-				ImGui::GetIO().Framerate, (int)m_ViewportSize.x, (int)m_ViewportSize.y);
-		}
-		ImGui::EndChild();
-		ImGui::PopStyleVar();
-	}
-
-	void EditorLayer::FocusSelection()
-	{
-		Entity selected = m_SceneHierarchyPanel.GetSelectedEntity();
-		if (!selected || m_SceneState != SceneState::Edit) return;
-		const glm::mat4 world = m_ActiveScene->GetWorldTransform(selected);
-		m_EditorCamera.SetFocalPoint(glm::vec3(world[3]));
-		const float aspect = m_ViewportSize.y > 0 ? std::max(0.1f, m_ViewportSize.x / m_ViewportSize.y) : 1;
-		const float extent = std::max(glm::length(glm::vec3(world[0])) / aspect, glm::length(glm::vec3(world[1])));
-		m_EditorCamera.SetDistance(std::max(2.0f, extent * 0.75f / std::tan(glm::radians(15.0f))));
-	}
-
-	void EditorLayer::ApplyHistory(bool redo)
-	{
-		if (m_SceneState != SceneState::Edit || !m_ActiveScene) return;
-		Entity selected = m_SceneHierarchyPanel.GetSelectedEntity();
-		const uint64_t selectedID = selected ? (uint64_t)selected.GetUUID() : 0;
-		m_SceneHierarchyPanel.SetSelectedEntity({});
-		m_HoveredEntity = {};
-		if (redo) UndoManager::Redo(m_ActiveScene.get()); else UndoManager::Undo(m_ActiveScene.get());
-		if (selectedID) m_SceneHierarchyPanel.SetSelectedEntity(m_ActiveScene->GetEntityByUUID(selectedID));
-	}
-
-	void EditorLayer::HandleShortcuts()
-	{
-		const auto global = ImGuiInputFlags_RouteGlobal;
-		if (ImGuizmo::IsUsing() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return;
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, global)) m_ShowCommandPalette = true;
-		if (ImGui::GetIO().WantTextInput) return;
-		if (ImGui::Shortcut(ImGuiKey_F5, global) && !m_PendingPlayAfterCompile)
-		{
-			if (m_SceneState == SceneState::Play) OnSceneStop(); else OnScenePlay();
-		}
-		// Saving persists the editor scene, including while previewing its runtime copy.
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, global)) SaveScene();
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, global) && !m_InPrefabEditMode) SaveSceneAs();
-		if (m_SceneState == SceneState::Play)
-		{
-			if (ImGui::Shortcut(ImGuiKey_F6, global)) m_ActiveScene->SetPaused(!m_ActiveScene->IsPaused());
-			if (ImGui::Shortcut(ImGuiKey_F7, global) && m_ActiveScene->IsPaused()) m_ActiveScene->Step();
-			return;
-		}
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, global)) OpenScene();
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, global)) NewScene();
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, global)) OnDuplicateEntity();
-		if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, global)) ApplyHistory(false);
-		const bool redoShift = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, global);
-		const bool redoY = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, global);
-		if (redoShift || redoY) ApplyHistory(true);
-		if (!m_ViewportFocused || ImGui::IsAnyItemActive()) return;
-		if (ImGui::Shortcut(ImGuiKey_Q, global)) m_GizmoType = -1;
-		if (ImGui::Shortcut(ImGuiKey_W, global)) m_GizmoType = ImGuizmo::TRANSLATE;
-		if (ImGui::Shortcut(ImGuiKey_E, global)) m_GizmoType = ImGuizmo::ROTATE;
-		if (ImGui::Shortcut(ImGuiKey_R, global)) m_GizmoType = ImGuizmo::SCALE;
-		if (ImGui::Shortcut(ImGuiKey_F, global)) FocusSelection();
-		if (ImGui::Shortcut(ImGuiKey_Escape, global)) ExitColliderEditMode();
-	}
-
-	void EditorLayer::UI_CommandPalette()
-	{
-		if (m_ShowCommandPalette)
-		{
-			ImGui::OpenPopup("Command Palette");
-			m_ShowCommandPalette = false;
-			m_FocusCommandSearch = true;
-			m_CommandSearch[0] = '\0';
-			m_CommandSelection = 0;
-		}
-		const auto* viewport = ImGui::GetMainViewport();
-		ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-		ImGui::SetNextWindowSize(ImVec2(std::max(220.0f, std::min(580.0f, viewport->WorkSize.x - 32)),
-			std::max(160.0f, std::min(430.0f, viewport->WorkSize.y - 32))), ImGuiCond_Appearing);
-		if (!ImGui::BeginPopup("Command Palette", ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) return;
-		ImGui::TextColored(UI::Theme::TextDim, "COMMANDS");
-		if (m_FocusCommandSearch) { ImGui::SetKeyboardFocusHere(); m_FocusCommandSearch = false; }
-		ImGui::SetNextItemWidth(-1);
-		if (ImGui::InputTextWithHint("##command", "Search actions...", m_CommandSearch, sizeof(m_CommandSearch))) m_CommandSelection = 0;
-		ImGui::Separator();
-		struct Command { const char* Label; const char* Shortcut; bool Enabled; std::function<void()> Run; };
-		const bool editing = m_SceneState == SceneState::Edit;
-		const bool selected = (bool)m_SceneHierarchyPanel.GetSelectedEntity();
-		std::vector<Command> commands = {
-			{"Save Scene / Prefab", "Ctrl+S", true, [this] { SaveScene(); }},
-			{"Save Scene As...", "Ctrl+Shift+S", !m_InPrefabEditMode, [this] { SaveSceneAs(); }},
-			{"New Scene", "Ctrl+N", editing, [this] { NewScene(); }},
-			{"Open Scene...", "Ctrl+O", editing, [this] { OpenScene(); }},
-			{"New Project...", "", editing, [this] { NewProject(); }},
-			{"Open Project...", "", editing, [this] { OpenProject(); }},
-			{"Undo", "Ctrl+Z", editing && UndoManager::CanUndo(), [this] { ApplyHistory(false); }},
-			{"Redo", "Ctrl+Shift+Z", editing && UndoManager::CanRedo(), [this] { ApplyHistory(true); }},
-			{"Duplicate Entity", "Ctrl+D", editing && selected, [this] { OnDuplicateEntity(); }},
-			{"Frame Selection", "F", editing && selected, [this] { FocusSelection(); }},
-			{editing ? "Play Scene" : "Stop Playback", "F5", !m_PendingPlayAfterCompile && !m_InPrefabEditMode, [this, editing] { if (editing) OnScenePlay(); else OnSceneStop(); }},
-			{"Project Settings", "", true, [this] { m_ShowProjectTab = true; }},
-			{"Export Project...", "", true, [this] { PrepareExport(); m_ShowExportModal = true; }},
-			{"Show Content Browser", "", true, [] { ImGui::SetWindowFocus("Content Browser"); }},
-			{"Show Console", "", true, [] { ImGui::SetWindowFocus("Console"); }},
-			{"Toggle Animation Editor", "", true, [this] { m_ShowAnimationEditor = !m_ShowAnimationEditor; }},
-			{"Toggle Spritesheet Editor", "", true, [this] { m_ShowSpritesheetEditor = !m_ShowSpritesheetEditor; }},
-			{"Toggle Tile Palette", "", true, [this] { m_ShowTilePalette = !m_ShowTilePalette; }},
-			{"Toggle Statistics", "", true, [this] { m_ShowStats = !m_ShowStats; }},
-			{"Toggle Viewport Settings", "", true, [this] { m_ShowSettingsPanel = !m_ShowSettingsPanel; }},
-			{"Reset Workspace Layout", "", true, [this] { m_ResetLayout = true; }}
-		};
-		auto lowercase = [](std::string value) {
-			for (auto& c : value) c = (char)std::tolower((unsigned char)c);
-			return value;
-		};
-		const std::string query = lowercase(m_CommandSearch);
-		std::vector<size_t> matches;
-		for (size_t i = 0; i < commands.size(); ++i)
-			if (lowercase(commands[i].Label).find(query) != std::string::npos) matches.push_back(i);
-		if (!matches.empty()) m_CommandSelection = std::clamp(m_CommandSelection, 0, (int)matches.size() - 1);
-		const bool moveUp = ImGui::IsKeyPressed(ImGuiKey_UpArrow);
-		const bool moveDown = ImGui::IsKeyPressed(ImGuiKey_DownArrow);
-		if (moveUp && !matches.empty()) m_CommandSelection = std::max(0, m_CommandSelection - 1);
-		if (moveDown && !matches.empty()) m_CommandSelection = std::min((int)matches.size() - 1, m_CommandSelection + 1);
-		int chosen = -1;
-		if (ImGui::IsKeyPressed(ImGuiKey_Enter) && !matches.empty()) chosen = (int)matches[m_CommandSelection];
-		ImGui::BeginChild("Command results", ImVec2(0, -28), false);
-		for (size_t row = 0; row < matches.size(); ++row)
-		{
-			auto& command = commands[matches[row]];
-			ImGui::PushID((int)matches[row]);
-			ImGui::BeginDisabled(!command.Enabled);
-			if (ImGui::Selectable(command.Label, (int)row == m_CommandSelection, 0, ImVec2(0, 27))) chosen = (int)matches[row];
-			if ((int)row == m_CommandSelection && (moveUp || moveDown)) ImGui::SetScrollHereY();
-			if (command.Shortcut[0] && ImGui::GetWindowWidth() > 440)
-			{
-				ImGui::SameLine(std::max(240.0f, ImGui::GetContentRegionAvail().x - 140));
-				ImGui::TextColored(UI::Theme::TextFaint, "%s", command.Shortcut);
-			}
-			ImGui::EndDisabled();
-			ImGui::PopID();
-		}
-		if (matches.empty()) UI::EmptyState("No matching actions", "Try scene, export, or layout.");
-		ImGui::EndChild();
-		ImGui::TextColored(UI::Theme::TextFaint, "Up / Down to navigate    Enter to run    Esc to close");
-		std::function<void()> action;
-		if (chosen >= 0 && commands[chosen].Enabled) { action = commands[chosen].Run; ImGui::CloseCurrentPopup(); }
-		if (ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
-		ImGui::EndPopup();
-		// File dialogs and scene switches happen after the popup's ImGui scope is closed.
-		if (action) action();
-	}
-
 	void EditorLayer::UI_GizmoToolbar()
 	{
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 6));
-		ImGui::BeginChild("Viewport tools", ImVec2(0, ImGui::GetFrameHeight() + 12), ImGuiChildFlags_AlwaysUseWindowPadding,
-			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-		const bool editing = m_SceneState == SceneState::Edit;
-		const bool compact = ImGui::GetWindowWidth() < 480;
-		ImGui::BeginDisabled(!editing);
-		auto tool = [&](const char* label, int operation, const char* hint) {
-			if (UI::ToggleChip(label, m_GizmoType == operation)) m_GizmoType = operation;
-			UI::Tooltip(hint);
-		};
-		tool(compact ? "Q" : "Select", -1, "Select entities (Q)"); ImGui::SameLine();
-		tool(compact ? "W" : "Move", ImGuizmo::TRANSLATE, "Move selection (W). Hold Ctrl to snap."); ImGui::SameLine();
-		tool(compact ? "E" : "Rotate", ImGuizmo::ROTATE, "Rotate selection (E). Hold Ctrl to snap."); ImGui::SameLine();
-		tool(compact ? "R" : "Scale", ImGuizmo::SCALE, "Scale selection (R). Hold Ctrl to snap.");
-		ImGui::SameLine();
-		ImGui::BeginDisabled(!m_SceneHierarchyPanel.GetSelectedEntity());
-		if (UI::GhostButton("Frame")) FocusSelection();
-		UI::Tooltip("Frame selection (F)");
-		ImGui::EndDisabled();
-		ImGui::EndDisabled();
-		if (ImGui::GetWindowWidth() > 680)
-		{
-			ImGui::SameLine();
-			ImGui::TextColored(UI::Theme::TextFaint, "Middle drag to pan  /  Scroll to zoom");
-		}
-		ImGui::EndChild();
-		ImGui::PopStyleVar();
+		const float iconSize = 22.0f;
+		const float padding = 10.0f;
+
+		ImGui::SetCursorPosY(38.0f);
+		ImGui::SetCursorPosX(16.0f);
+		ImGui::BeginGroup();
+
+		auto GizmoBtn = [&](const char* id, ImTextureID icon, int gizmoType)
+			{
+				ImGui::SetCursorPosX(ImGui::GetCursorPosX() + padding);
+				ImGui::SetCursorPosY(ImGui::GetCursorPosY() + padding * 0.5f);
+				if (ImGui::ImageButton(id, icon,
+					ImVec2(iconSize, iconSize), ImVec2(0, 0), ImVec2(1, 1)))
+					m_GizmoType = gizmoType;
+			};
+
+		GizmoBtn("##NoGizmo",
+			(m_GizmoType == -1)
+			? (ImTextureID)m_IconNoGizmoActive->GetImGuiTextureId()
+			: (ImTextureID)m_IconNoGizmo->GetImGuiTextureId(),
+			-1);
+
+		GizmoBtn("##TranslateGizmo",
+			(m_GizmoType == ImGuizmo::OPERATION::TRANSLATE)
+			? (ImTextureID)m_IconTransformGizmoActive->GetImGuiTextureId()
+			: (ImTextureID)m_IconTransformGizmo->GetImGuiTextureId(),
+			ImGuizmo::OPERATION::TRANSLATE);
+
+		GizmoBtn("##RotateGizmo",
+			(m_GizmoType == ImGuizmo::OPERATION::ROTATE)
+			? (ImTextureID)m_IconRotationGizmoActive->GetImGuiTextureId()
+			: (ImTextureID)m_IconRotationGizmo->GetImGuiTextureId(),
+			ImGuizmo::OPERATION::ROTATE);
+
+		GizmoBtn("##ScaleGizmo",
+			(m_GizmoType == ImGuizmo::OPERATION::SCALE)
+			? (ImTextureID)m_IconScaleGizmoActive->GetImGuiTextureId()
+			: (ImTextureID)m_IconScaleGizmo->GetImGuiTextureId(),
+			ImGuizmo::OPERATION::SCALE);
+
+		ImGui::EndGroup();
 	}
 
 	void EditorLayer::UI_TilePalette()
@@ -1390,26 +1189,85 @@ namespace Waffle {
 
 	void EditorLayer::UI_Toolbar()
 	{
-		const bool playing = m_SceneState == SceneState::Play;
-		const bool paused = playing && m_ActiveScene && m_ActiveScene->IsPaused();
-		ImGui::BeginDisabled(!m_ActiveScene || m_PendingPlayAfterCompile || m_InPrefabEditMode);
-		if (UI::AccentButton(playing ? "Stop" : "Play", ImVec2(74, 0)))
+	// Transport controls centered at the top of the viewport, amber accents while playing.
+	const float iconSize = 24.0f;
+	const float pad = 11.0f;
+	const float clusterW = 3.0f * (iconSize + pad) + pad;
+	const float availW = ImGui::GetWindowContentRegionMax().x;
+	const float startX = (availW - clusterW) * 0.5f;
+	const float startY = 36.0f;
+	const bool  playing = (m_SceneState == SceneState::Play);
+
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
+		ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, ImVec2(pad, pad));
+		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
+		ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+
+		auto& colors = ImGui::GetStyle().Colors;
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+			ImVec4(colors[ImGuiCol_ButtonHovered].x,
+				colors[ImGuiCol_ButtonHovered].y,
+				colors[ImGuiCol_ButtonHovered].z, 0.5f));
+		ImGui::PushStyleColor(ImGuiCol_ButtonActive,
+			ImVec4(colors[ImGuiCol_ButtonActive].x,
+				colors[ImGuiCol_ButtonActive].y,
+				colors[ImGuiCol_ButtonActive].z, 0.5f));
+
+		ImVec4 tintIdle = ImVec4(1, 1, 1, (bool)m_ActiveScene ? 1.0f : 0.4f);
+		ImVec4 tintHot = ImVec4(0.914f, 0.608f, 0.176f, (bool)m_ActiveScene ? 1.0f : 0.5f);
+
+		ImGui::SetCursorPosY(startY);
+		ImGui::SetCursorPosX(startX);
+
+		// Play / Stop (icon swaps with state; amber while running)
+		Ref<Texture2D> playIcon = (m_SceneState == SceneState::Edit) ? m_IconPlay : m_IconStop;
+		if (ImGui::ImageButton("##Play",
+			(ImTextureID)playIcon->GetImGuiTextureId(),
+			ImVec2(iconSize, iconSize), ImVec2(0, 0), ImVec2(1, 1),
+			ImVec4(0, 0, 0, 0), playing ? tintHot : tintIdle) && m_ActiveScene)
 		{
-			if (playing) OnSceneStop(); else OnScenePlay();
+			if (m_SceneState == SceneState::Edit) OnScenePlay();
+			else                                  OnSceneStop();
 		}
-		UI::Tooltip(playing ? "Stop playback (F5)" : "Play scene (F5)");
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-		ImGui::BeginDisabled(!playing);
-		if (UI::ToggleChip(paused ? "Resume" : "Pause", paused, ImVec2(78, 0)))
-			m_ActiveScene->SetPaused(!paused);
-		UI::Tooltip("Pause or resume playback (F6)");
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-		ImGui::BeginDisabled(!paused);
-		if (UI::GhostButton("Step", ImVec2(64, 0))) m_ActiveScene->Step();
-		UI::Tooltip("Advance one frame while paused (F7)");
-		ImGui::EndDisabled();
+
+		// Pause (amber while paused)
+		ImGui::SameLine(0.0f, pad);
+		bool isPaused = m_ActiveScene ? m_ActiveScene->IsPaused() : false;
+		{
+			Ref<Texture2D> icon = (m_SceneState == SceneState::Play)
+				? (isPaused ? m_IconPlay : m_IconPause)
+				: m_IconPauseInactive;
+			ImVec4 pauseTint = (m_SceneState == SceneState::Play && isPaused) ? tintHot : tintIdle;
+			if (ImGui::ImageButton("##Pause",
+				(ImTextureID)icon->GetImGuiTextureId(),
+				ImVec2(iconSize, iconSize), ImVec2(0, 0), ImVec2(1, 1),
+				ImVec4(0, 0, 0, 0), pauseTint) && m_ActiveScene)
+			{
+				WF_CORE_INFO("[AudioPauseLog] Editor Toolbar Pause Clicked! SceneState is {0}, Current isPaused: {1}", (int)m_SceneState, isPaused);
+				if (m_SceneState == SceneState::Play)
+					m_ActiveScene->SetPaused(!isPaused);
+				else
+					AudioEngine::PauseAllSounds();
+			}
+		}
+
+		// Step
+		ImGui::SameLine(0.0f, pad);
+		{
+			Ref<Texture2D> icon = (m_SceneState == SceneState::Play)
+				? m_IconStep : m_IconStepInactive;
+			if (ImGui::ImageButton("##Step",
+				(ImTextureID)icon->GetImGuiTextureId(),
+				ImVec2(iconSize, iconSize), ImVec2(0, 0), ImVec2(1, 1),
+				ImVec4(0, 0, 0, 0), tintIdle) && m_ActiveScene)
+			{
+				if (m_SceneState == SceneState::Play && isPaused)
+					m_ActiveScene->Step();
+			}
+		}
+
+		ImGui::PopStyleColor(3);
+		ImGui::PopStyleVar(3);
 	}
 
 	void EditorLayer::UI_ProjectSettings()
@@ -1511,10 +1369,12 @@ namespace Waffle {
 		// Physics
 		ImGui::SeparatorText("Physics");
 		UI::BeginPropertyGrid();
-		if (UI::PropertyFloat("Gravity Y", m_ProjectGravity, 0.1f, -100.0f, 0.0f))
+		if (UI::PropertyFloat("Gravity Y", m_ProjectGravity.y, 0.1f, -100.0f, 0.0f) |
+			UI::PropertyFloat("Gravity X", m_ProjectGravity.x, 0.1f, -100.0f, 100.0f) |
+			UI::PropertyFloat("Gravity Z", m_ProjectGravity.z, 0.1f, -100.0f, 100.0f))
 		{
 			if (m_ActiveScene && m_ActiveScene->GetPhysicsWorld())
-				m_ActiveScene->GetPhysicsWorld()->SetGravity({ 0.0f, m_ProjectGravity });
+				m_ActiveScene->GetPhysicsWorld()->SetGravity({ 0.0f, m_ProjectGravity.y });
 			SaveProjectSettings();
 		}
 		UI::EndPropertyGrid();
@@ -1817,10 +1677,12 @@ namespace Waffle {
 	// Events
 	void EditorLayer::OnEvent(Waffle::Event& e)
 	{
-		if (m_SceneState == SceneState::Edit && m_ViewportHovered)
+		if (m_SceneState == SceneState::Edit)
 			m_EditorCamera.OnEvent(e);
 
 		EventDispatcher dispatcher(e);
+		dispatcher.Dispatch<KeyPressedEvent>(
+			WF_BIND_EVENT_FN(EditorLayer::OnkeyPressed));
 		dispatcher.Dispatch<MouseButtonPressedEvent>(
 			WF_BIND_EVENT_FN(EditorLayer::OnMouseButtonPressed));
 		dispatcher.Dispatch<WindowDropEvent>(
@@ -1844,6 +1706,47 @@ namespace Waffle {
 			}
 		}
 		return true;
+	}
+
+	bool EditorLayer::OnkeyPressed(KeyPressedEvent& e)
+	{
+		if (m_SceneState == SceneState::Play) return false;
+		if (e.GetRepeatCount() > 0)           return false;
+
+		// No editor shortcuts while an ImGui text input owns the keyboard - Q/W/E/R, Ctrl+S would leak into gameplay.
+		ImGuiIO& io = ImGui::GetIO();
+		if (io.WantTextInput)
+			return false;
+
+		bool control = Input::IsKeyPressed(Key::LeftControl) ||
+			Input::IsKeyPressed(Key::RightControl);
+		bool shift = Input::IsKeyPressed(Key::LeftShift) ||
+			Input::IsKeyPressed(Key::RightShift);
+
+		switch (e.GetKeyCode())
+		{
+		case Key::S: if (control) { shift ? SaveSceneAs() : SaveScene(); } break;
+		case Key::O: if (control) OpenScene();         break;
+		case Key::N: if (control) NewScene();          break;
+		case Key::D: if (control) OnDuplicateEntity(); break;
+
+			// Gizmos
+		case Key::Q: m_GizmoType = -1;                            break;
+		case Key::W: m_GizmoType = ImGuizmo::OPERATION::TRANSLATE; break;
+		case Key::E: m_GizmoType = ImGuizmo::OPERATION::ROTATE;    break;
+		case Key::R: m_GizmoType = ImGuizmo::OPERATION::SCALE;     break;
+		case Key::Escape: if (m_ColliderEditMode) ExitColliderEditMode(); break;
+
+		case Key::F:
+		{
+			Entity sel = m_SceneHierarchyPanel.GetSelectedEntity();
+			if (sel && sel.HasComponent<TransformComponent>())
+				m_EditorCamera.SetFocalPoint(
+					glm::vec3(m_ActiveScene->GetWorldTransform(sel)[3]));
+			break;
+		}
+		}
+		return false;
 	}
 
 	bool EditorLayer::OnMouseButtonPressed(MouseButtonPressedEvent& e)
@@ -1881,6 +1784,50 @@ namespace Waffle {
 		else
 		{
 			Renderer2D::BeginScene(m_EditorCamera);
+		}
+
+		// 3D grid (edit mode, only when the scene has 3D content): XZ plane at y=0 drawn with the
+		// depth-tested line batch, so meshes occlude it naturally.
+		if (m_SceneState == SceneState::Edit &&
+			(!m_ActiveScene->GetRegistry().view<MeshRendererComponent>().empty() ||
+			 !m_ActiveScene->GetRegistry().view<LightComponent>().empty() ||
+			 !m_ActiveScene->GetRegistry().view<Rigidbody3DComponent>().empty()))
+		{
+			constexpr int extent = 16;
+			const glm::vec4 minor(0.32f, 0.32f, 0.34f, 1.0f);
+			const glm::vec4 major(0.45f, 0.45f, 0.48f, 1.0f);
+			for (int i = -extent; i <= extent; i++)
+			{
+				const glm::vec4& color = (i % 4 == 0) ? major : minor;
+				Renderer2D::DrawLine({ (float)i, 0.0f, (float)-extent }, { (float)i, 0.0f, (float)extent }, color);
+				Renderer2D::DrawLine({ (float)-extent, 0.0f, (float)i }, { (float)extent, 0.0f, (float)i }, color);
+			}
+		}
+
+		// Light gizmos: a small cross at each light's position (in its own color) and, for
+		// directional/spot lights, a line showing the direction the light travels. Without this
+		// a light entity inside geometry is invisible and impossible to place.
+		{
+			auto lightView = m_ActiveScene->GetRegistry().view<TransformComponent, LightComponent>(entt::exclude<DisabledComponent>);
+			for (auto e : lightView)
+			{
+				Entity entity{ e, m_ActiveScene.get() };
+				const auto& transform = entity.GetComponent<TransformComponent>();
+				const auto& light = entity.GetComponent<LightComponent>();
+				const glm::vec3 position(m_ActiveScene->GetWorldTransform(entity)[3]);
+				const glm::vec4 color = glm::vec4(glm::clamp(light.Color, 0.15f, 1.0f), 1.0f);
+
+				constexpr float s = 0.15f;
+				Renderer2D::DrawLine(position + glm::vec3(-s, 0, 0), position + glm::vec3(s, 0, 0), color);
+				Renderer2D::DrawLine(position + glm::vec3(0, -s, 0), position + glm::vec3(0, s, 0), color);
+				Renderer2D::DrawLine(position + glm::vec3(0, 0, -s), position + glm::vec3(0, 0, s), color);
+
+				if (light.Type != LightComponent::LightType::Point)
+				{
+					const glm::vec3 direction = glm::quat(transform.Rotation) * glm::vec3(0.0f, 0.0f, -1.0f);
+					Renderer2D::DrawLine(position, position + direction * 1.5f, color);
+				}
+			}
 		}
 
 		// Tile brush preview: the cell under the mouse, tinted by mode.
@@ -1996,16 +1943,49 @@ namespace Waffle {
 						transform = glm::scale(transform, glm::vec3(1.0f + m_SelectionPadding, 1.0f + m_SelectionPadding, 1.0f));
 					}
 
-					// 1. Soft semi-transparent fill overlay with matching rounded corners
-					if (m_SelectionFillAlpha > 0.0f)
+					// 3D entities: wire box around the mesh's world-space bounds (a flat 2D rect
+					// on a cube tells you nothing about its depth).
+					bool drew3DOutline = false;
+					if (sel.HasComponent<MeshRendererComponent>())
 					{
-						glm::vec4 fillColor = outlineColor;
-						fillColor.a = m_SelectionFillAlpha;
-						Renderer2D::DrawRoundedQuad(transform, fillColor, m_SelectionCornerRadius, 4);
+						auto& meshComponent = sel.GetComponent<MeshRendererComponent>();
+						if (meshComponent.MeshHandle && meshComponent.MeshHandle->IsValid())
+						{
+							const glm::vec3 bmin = meshComponent.MeshHandle->GetBoundsMin();
+							const glm::vec3 bmax = meshComponent.MeshHandle->GetBoundsMax();
+
+							glm::vec3 corners[8];
+							uint32_t index = 0;
+							for (int cz = 0; cz < 2; cz++)
+								for (int cy = 0; cy < 2; cy++)
+									for (int cx = 0; cx < 2; cx++)
+										corners[index++] = transform * glm::vec4(
+											(cx ? bmax.x : bmin.x), (cy ? bmax.y : bmin.y), (cz ? bmax.z : bmin.z), 1.0f);
+
+							static constexpr uint32_t edges[12][2] = {
+								{ 0, 1 }, { 1, 3 }, { 3, 2 }, { 2, 0 },   // z-min face
+								{ 4, 5 }, { 5, 7 }, { 7, 6 }, { 6, 4 },   // z-max face
+								{ 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 }    // connecting edges
+							};
+							for (const auto& edge : edges)
+								Renderer2D::DrawLine(corners[edge[0]], corners[edge[1]], outlineColor);
+							drew3DOutline = true;
+						}
 					}
 
-					// 2. Smooth rounded selection outline (no overlapping sharp corner line artifacts)
-					Renderer2D::DrawRoundedRect(transform, outlineColor, m_SelectionCornerRadius, 4);
+					if (!drew3DOutline)
+					{
+						// 1. Soft semi-transparent fill overlay with matching rounded corners
+						if (m_SelectionFillAlpha > 0.0f)
+						{
+							glm::vec4 fillColor = outlineColor;
+							fillColor.a = m_SelectionFillAlpha;
+							Renderer2D::DrawRoundedQuad(transform, fillColor, m_SelectionCornerRadius, 4);
+						}
+
+						// 2. Smooth rounded selection outline (no overlapping sharp corner line artifacts)
+						Renderer2D::DrawRoundedRect(transform, outlineColor, m_SelectionCornerRadius, 4);
+					}
 				}
 			}
 		}
@@ -2119,7 +2099,18 @@ namespace Waffle {
 				if (project)
 				{
 					if (project["Gravity"])
-						m_ProjectGravity = project["Gravity"].as<float>();
+					{
+						// Sequence form is current ([x, y, z]); a bare scalar is a legacy project file.
+						YAML::Node gravityNode = project["Gravity"];
+						if (gravityNode.IsSequence())
+						{
+							m_ProjectGravity.x = gravityNode[0].as<float>();
+							m_ProjectGravity.y = gravityNode[1].as<float>();
+							m_ProjectGravity.z = (gravityNode.size() >= 3) ? gravityNode[2].as<float>() : 0.0f;
+						}
+						else
+							m_ProjectGravity = { 0.0f, gravityNode.as<float>(), 0.0f };
+					}
 
 					if (project["Name"])
 						std::snprintf(m_ExportAppNameBuffer, sizeof(m_ExportAppNameBuffer), "%s",
@@ -2401,7 +2392,7 @@ namespace Waffle {
 		RuntimeProjectConfig config;
 		config.Name = appName;
 		config.IconPath = std::string(m_ExportIconPathBuffer);
-		config.GravityY = m_ProjectGravity;
+		config.Gravity = m_ProjectGravity;
 		config.Backend = Renderer::GetAPI() == RendererAPI::API::OpenGL ? "OpenGL" : "Vulkan";
 		// Stored project-root-relative so project.wproj stays portable.
 		for (const auto& p : m_SceneList)
@@ -2429,14 +2420,6 @@ namespace Waffle {
 		}
 		const char* backendName = Renderer::GetAPI() == RendererAPI::API::OpenGL ? "OpenGL" : "Vulkan";
 		out << YAML::Key << "Backend" << YAML::Value << backendName;
-		out << YAML::Key << "Workspace" << YAML::Value << YAML::BeginMap;
-		out << YAML::Key << "AnimationEditor" << YAML::Value << m_ShowAnimationEditor;
-		out << YAML::Key << "SpritesheetEditor" << YAML::Value << m_ShowSpritesheetEditor;
-		out << YAML::Key << "Settings" << YAML::Value << m_ShowSettingsPanel;
-		out << YAML::Key << "TilePalette" << YAML::Value << m_ShowTilePalette;
-		out << YAML::Key << "Statistics" << YAML::Value << m_ShowStats;
-		out << YAML::Key << "AIDebugger" << YAML::Value << m_ShowAIDebugger;
-		out << YAML::EndMap;
 
 		if (!m_EditorScenePath.empty())
 		{
@@ -2451,7 +2434,7 @@ namespace Waffle {
 		std::ofstream fout(configPath);
 		fout << out.c_str();
 
-		if (!m_ProjectPath.empty() && ImGui::GetCurrentContext())
+		if (!m_ProjectPath.empty())
 		{
 			std::filesystem::path iniPath = m_ProjectPath / "imgui.ini";
 			ImGui::SaveIniSettingsToDisk(iniPath.string().c_str());
@@ -2470,15 +2453,6 @@ namespace Waffle {
 				auto cfg = data["EditorConfig"];
 				if (cfg)
 				{
-					if (auto workspace = cfg["Workspace"])
-					{
-						m_ShowAnimationEditor = workspace["AnimationEditor"].as<bool>(false);
-						m_ShowSpritesheetEditor = workspace["SpritesheetEditor"].as<bool>(false);
-						m_ShowSettingsPanel = workspace["Settings"].as<bool>(false);
-						m_ShowTilePalette = workspace["TilePalette"].as<bool>(false);
-						m_ShowStats = workspace["Statistics"].as<bool>(false);
-						m_ShowAIDebugger = workspace["AIDebugger"].as<bool>(false);
-					}
 					std::string lastProjStr = cfg["LastOpenedProject"] ? cfg["LastOpenedProject"].as<std::string>() : "";
 					std::string lastSceneStr = cfg["LastOpenedScene"] ? cfg["LastOpenedScene"].as<std::string>() : "";
 
@@ -2664,16 +2638,19 @@ namespace Waffle {
 		// Scripts compile on a JobSystem worker; play starts the moment it lands (editor stays responsive).
 		if (CSharpScriptEngine::CompileProjectScriptsAsync())
 		{
+			WF_INFO("Play: waiting for background script compile...");
 			m_PendingPlayAfterCompile = true;
 			return;
 		}
+		WF_INFO("Play: starting without script compilation...");
 		StartPlay();
 	}
 
 	void EditorLayer::StartPlay()
 	{
+		WF_INFO("Play: entered play mode");
+		UndoManager::Reset();
 		m_SceneState = SceneState::Play;
-		UndoManager::SetEnabled(false);
 		RebuildSceneList();
 
 		// Determine which index the current scene maps to
@@ -2701,8 +2678,8 @@ namespace Waffle {
 
 	void EditorLayer::OnSceneStop()
 	{
+		UndoManager::Reset();
 		m_SceneState = SceneState::Edit;
-		UndoManager::SetEnabled(true);
 		m_ActiveScene->OnRuntimeStop();
 		m_ActiveScene = m_EditorScene;
 		m_SceneHierarchyPanel.SetContext(m_ActiveScene);
@@ -2734,7 +2711,6 @@ namespace Waffle {
 			return;
 		}
 
-		UndoManager::Reset();
 		m_PrefabScene = prefabScene;
 		m_PrefabEditPath = prefabPath;
 		m_PrefabRootUUID = root.GetUUID();
@@ -2773,7 +2749,6 @@ namespace Waffle {
 			}
 		}
 
-		UndoManager::Reset();
 		m_InPrefabEditMode = false;
 		m_PrefabScenePendingRelease = m_PrefabScene;
 		m_PrefabScene = nullptr;

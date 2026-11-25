@@ -197,11 +197,13 @@ namespace Waffle {
 		// The Hub executable's folder (CWD-independent).
 		std::filesystem::path exeDir = PlatformUtils::GetExecutablePath().parent_path();
 
-		// Locate template folder
+		// Locate template folder (templateType names a folder under Templates/, e.g. "Blank2D").
+		std::string templateName = templateType.empty() ? "Blank2D" : templateType;
 		std::vector<std::filesystem::path> templateCandidates = {
-			"Resources/Templates/Blank2D",
-			"WaffleHub/Resources/Templates/Blank2D",
-			"../Resources/Templates/Blank2D",
+			"Resources/Templates/" + templateName,
+			"WaffleHub/Resources/Templates/" + templateName,
+			"../Resources/Templates/" + templateName,
+			// Unknown template names fall back to the default project.
 			"Projects/DefaultProject"
 		};
 
@@ -281,7 +283,7 @@ namespace Waffle {
 		RuntimeProjectConfig config;
 		config.Name = projectName;
 		config.StartScene = "Assets/Scenes/SampleScene.waffle";
-		config.GravityY = -9.81f;
+		config.Gravity = { 0.0f, -9.81f, 0.0f };
 
 		// Scene paths relative to the project root (not absolute, not machine-specific), sorted for deterministic ChangeScene indices.
 		std::vector<std::string> sceneRelPaths;

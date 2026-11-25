@@ -508,7 +508,9 @@ namespace Waffle {
 		struct TemplateCard { ProjectTemplate id; const char* label; const char* blurb; };
 		static const TemplateCard k_Cards[] = {
 			{ ProjectTemplate::Blank2D, "Blank 2D Project",
-			  "Clean starter with a default camera, prefab and asset folder structure. Perfect base for any 2D game." }
+			  "Clean starter with a default camera, prefab and asset folder structure. Perfect base for any 2D game." },
+			{ ProjectTemplate::Blank3D, "Blank 3D Project",
+			  "Perspective camera, lit floor and a falling physics cube (Jolt). Starting point for 3D games." }
 		};
 
 		for (const auto& card : k_Cards)
@@ -581,7 +583,7 @@ namespace Waffle {
 
 			if (projName.empty()) projName = "MyNewGame";
 
-			const char* templateStr = "Blank2D"; // map m_SelectedTemplate here when more exist
+			const char* templateStr = (m_SelectedTemplate == ProjectTemplate::Blank3D) ? "Blank3D" : "Blank2D";
 
 			std::filesystem::path createdPath;
 			std::string errorMsg;

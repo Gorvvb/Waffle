@@ -24,7 +24,8 @@ namespace Waffle {
 		std::filesystem::path m_ScenePath;
 		std::vector<std::string> m_SceneList;
 		int m_CurrentSceneIndex = 0;
-		float m_Gravity = -9.8f;
+		glm::vec3 m_Gravity = { 0.0f, -9.8f, 0.0f };
+		uint32_t m_FrameCount = 0;
 	};
 
 }

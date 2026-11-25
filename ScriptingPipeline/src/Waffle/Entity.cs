@@ -39,8 +39,10 @@ public readonly struct Entity : IEquatable<Entity>
     public T Get<T>()
     {
         if (typeof(T) == typeof(Rigidbody2D)) return (T)(object)new Rigidbody2D(this);
+        if (typeof(T) == typeof(Rigidbody3D)) return (T)(object)new Rigidbody3D(this);
         if (typeof(T) == typeof(Transform2D)) return (T)(object)new Transform2D(this);
         if (typeof(T) == typeof(SpriteRenderer)) return (T)(object)new SpriteRenderer(this);
+        if (typeof(T) == typeof(MeshRenderer)) return (T)(object)new MeshRenderer(this);
         if (typeof(T) == typeof(Animator2D)) return (T)(object)new Animator2D(this);
         if (typeof(T) == typeof(UIText)) return (T)(object)new UIText(this);
         if (typeof(T) == typeof(ParticleSystem)) return (T)(object)new ParticleSystem(this);
