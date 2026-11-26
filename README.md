@@ -28,7 +28,7 @@ Linux (X11, x64):
 ## Features
 
 - 2D batch rendering with post-processing
-- 3D mesh rendering (OBJ import) with Blinn-Phong lighting - directional, point, and spot lights
+- 3D mesh rendering (OBJ import) with directional, point, and spot lights
 - OpenGL and Vulkan rendering backends, switchable at launch from the editor's Stats panel (remembered) or project file; games inherit the editor's choice
 - Animation and spritesheet systems with a spritesheet and animation editor
 - Tilemaps with palette painting and merged colliders
