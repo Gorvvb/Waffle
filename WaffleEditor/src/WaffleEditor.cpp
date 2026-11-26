@@ -41,6 +41,7 @@ namespace Waffle {
 
 		// Render backend must be known BEFORE Renderer::Init. Priority: -backend argument
 		// (used by the switch-and-relaunch flow) > editor_config.yaml.
+		bool backendFromArgument = false;
 		for (int i = 1; i < args.Count; i++)
 		{
 			if (std::string(args[i]) == "-backend" && i + 1 < args.Count)
@@ -50,13 +51,16 @@ namespace Waffle {
 					RendererAPI::SetAPI(RendererAPI::API::OpenGL);
 				else if (backend == "Vulkan")
 					RendererAPI::SetAPI(RendererAPI::API::Vulkan);
+				else
+					break; // unknown value: fall back to the saved config
+				backendFromArgument = true;
 				break;
 			}
 		}
 
 		std::filesystem::path configPath = std::filesystem::path(args[0]).parent_path() / "editor_config.yaml";
 		std::error_code ec;
-		if (std::filesystem::exists(configPath, ec))
+		if (!backendFromArgument && std::filesystem::exists(configPath, ec))
 		{
 			try
 			{

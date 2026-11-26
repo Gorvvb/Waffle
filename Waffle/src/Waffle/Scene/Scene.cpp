@@ -1366,41 +1366,48 @@ namespace Waffle {
 	// The 3D render pass: submits scene lights, then draws every visible mesh (depth-tested, unsorted).
 	void Scene::GatherAndDraw3DItems()
 	{
-		// Lights: one directional (first wins), then point and spot up to the UBO capacity.
+		// Lights: one directional (the first in the scene wins), then point and spot lights up to
+		// the UBO capacity. Everything is resolved in world space so a light parented under a
+		// moved or rotated entity follows it.
 		SceneLightData lights;
+		bool hasDirectional = false;
 		auto lightView = m_Registry.view<TransformComponent, LightComponent>(entt::exclude<DisabledComponent>);
 		for (auto e : lightView)
 		{
-			auto [transform, light] = lightView.get<TransformComponent, LightComponent>(e);
-			const glm::vec3 direction = glm::quat(transform.Rotation) * glm::vec3(0.0f, 0.0f, -1.0f);
-			const glm::vec3 position(transform.Translation);
+			auto& light = lightView.get<LightComponent>(e);
+			const glm::mat4 world = GetWorldTransform(Entity{ e, this });
+			const glm::vec3 position(world[3]);
+			const glm::vec3 forward = glm::mat3(world) * glm::vec3(0.0f, 0.0f, -1.0f);
+			const float forwardLength = glm::length(forward);
+			const glm::vec3 direction = (forwardLength > 0.0f) ? forward / forwardLength : glm::vec3(0.0f, -1.0f, 0.0f);
+			const glm::vec3 color = Math::SRGBToLinear(light.Color);
 
 			switch (light.Type)
 			{
 			case LightComponent::LightType::Directional:
-				if (lights.Directional.ColorAndEnabled.a == 0.0f)
+				if (!hasDirectional)
 				{
+					hasDirectional = true;
 					lights.Directional.DirectionAndIntensity = { direction.x, direction.y, direction.z, light.Intensity };
-					lights.Directional.ColorAndEnabled = { light.Color.r, light.Color.g, light.Color.b, 1.0f };
+					lights.Directional.ColorAndEnabled = { color.r, color.g, color.b, 1.0f };
 				}
 				break;
 			case LightComponent::LightType::Point:
-				if (lights.PointCount < (int)SceneLightData::MaxPointLights)
+				if (lights.LightCounts.x < (int)SceneLightData::MaxPointLights)
 				{
-					auto& point = lights.Points[lights.PointCount++];
-					point.PositionAndRadius = { position.x, position.y, position.z, light.Range };
-					point.ColorAndIntensity = { light.Color.r, light.Color.g, light.Color.b, light.Intensity };
+					auto& point = lights.Points[lights.LightCounts.x++];
+					point.PositionAndRange = { position.x, position.y, position.z, light.Range };
+					point.ColorAndIntensity = { color.r, color.g, color.b, light.Intensity };
 				}
 				break;
 			case LightComponent::LightType::Spot:
-				if (lights.SpotCount < (int)SceneLightData::MaxSpotLights)
+				if (lights.LightCounts.y < (int)SceneLightData::MaxSpotLights)
 				{
-					auto& spot = lights.Spots[lights.SpotCount++];
+					auto& spot = lights.Spots[lights.LightCounts.y++];
 					spot.PositionAndRange = { position.x, position.y, position.z, light.Range };
 					spot.DirectionAndOuterCos = { direction.x, direction.y, direction.z, glm::cos(glm::radians(light.OuterConeAngleDeg)) };
-					// Intensity is premultiplied into the color - the packed vec4 only has room for rgb + innerCos.
-					spot.ColorInnerCosIntensity = {
-						light.Color.r * light.Intensity, light.Color.g * light.Intensity, light.Color.b * light.Intensity,
+					spot.ColorAndInnerCos = {
+						color.r * light.Intensity, color.g * light.Intensity, color.b * light.Intensity,
 						glm::cos(glm::radians(light.InnerConeAngleDeg)) };
 				}
 				break;

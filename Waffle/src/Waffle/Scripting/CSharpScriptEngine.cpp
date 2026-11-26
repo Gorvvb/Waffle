@@ -636,7 +636,10 @@ namespace Waffle {
 					return true;
 				}
 			}
-			return false;
+			// No sources and no prebuilt assembly: the project simply has no scripts. Play must
+			// proceed (a silent false here cancelled play with no explanation).
+			WF_CORE_WARN("CSharpScriptEngine: no scripts to compile and no prebuilt assembly - playing without scripts");
+			return true;
 		}
 
 		std::filesystem::path outputDll = s_AssetPath / "cache" / "Scripting" / "GameScripts.dll";

@@ -261,8 +261,8 @@ Entities:
     LightComponent:
       Type: 1
       Color: [1, 1, 1]
-      Intensity: 3
-      Range: 30
+      Intensity: 20
+      Range: 12
       InnerConeAngleDeg: 30
       OuterConeAngleDeg: 45
   - Entity: 9000000000000099

@@ -4,44 +4,53 @@
 #include "Shader.h"
 #include "Texture.h"
 
+#include <cstddef>
+
 #include "Waffle/Renderer/Camera.h"
 #include "Waffle/Renderer/EditorCamera.h"
 #include "Waffle/Renderer/Frustum2D.h"
 
 namespace Waffle {
 
-	// Per-scene light data submitted once per frame by the Scene; mirrors the std140 Lights
-	// UBO in 3DMeshShader.glsl. Direction comes from the light entity's rotation applied to
-	// (0,0,-1); point/spot lights are positioned by the entity's world translation.
+	// Per-scene light data submitted once per frame by the Scene. The layout is std140 and must
+	// mirror the Lights block in 3DMeshShader.glsl: every member is exactly 16 bytes wide, so the
+	// C++ and GLSL layouts coincide without depending on GLM's default (4-byte) vector alignment.
+	// Colors are linear. Intensity 1.0 gives a white surface that faces the light (at unit
+	// distance for point/spot lights) its full brightness.
 	struct DirectionalLightData
 	{
-		glm::vec4 DirectionAndIntensity{ 0.0f, -1.0f, 0.0f, 1.0f }; // xyz = normalized direction the light travels, w = intensity
-		glm::vec4 ColorAndEnabled{ 1.0f, 1.0f, 1.0f, 0.0f };        // rgb = color, a = ENABLED - must default to 0 (no directional in scene); the gather pass uses a == 0 as its "first directional wins" guard
+		glm::vec4 DirectionAndIntensity{ 0.0f, -1.0f, 0.0f, 1.0f }; // xyz = unit direction the light travels, w = intensity
+		glm::vec4 ColorAndEnabled{ 1.0f, 1.0f, 1.0f, 0.0f };        // rgb = linear color, a = enabled (0 = the scene has no directional light)
 	};
 
 	struct PointLightData
 	{
-		glm::vec4 PositionAndRadius{ 0.0f, 0.0f, 0.0f, 10.0f };     // xyz = world position, w = radius
-		glm::vec4 ColorAndIntensity{ 1.0f, 1.0f, 1.0f, 1.0f };      // rgb = color, a = intensity
+		glm::vec4 PositionAndRange{ 0.0f, 0.0f, 0.0f, 10.0f };      // xyz = world position, w = range (distance where the light has faded to zero)
+		glm::vec4 ColorAndIntensity{ 1.0f, 1.0f, 1.0f, 1.0f };      // rgb = linear color, a = intensity
 	};
 
 	struct SpotLightData
 	{
 		glm::vec4 PositionAndRange{ 0.0f, 0.0f, 0.0f, 10.0f };      // xyz = world position, w = range
-		glm::vec4 DirectionAndOuterCos{ 0.0f, -1.0f, 0.0f, 0.92f }; // xyz = direction, w = cos(outer cone angle)
-		glm::vec4 ColorInnerCosIntensity{ 1.0f, 1.0f, 1.0f, 0.85f };// rgb = color, then inner cos and intensity packed in a
+		glm::vec4 DirectionAndOuterCos{ 0.0f, 0.0f, -1.0f, 0.7f };  // xyz = unit direction the cone points, w = cos(outer cone angle)
+		glm::vec4 ColorAndInnerCos{ 1.0f, 1.0f, 1.0f, 0.85f };      // rgb = linear color x intensity, a = cos(inner cone angle)
 	};
 
 	struct SceneLightData
 	{
 		DirectionalLightData Directional;
-		int PointCount = 0;
-		int SpotCount = 0;
+		glm::vec4 CameraPosition{ 0.0f, 0.0f, 0.0f, 1.0f };        // xyz = world-space viewer position (specular), w unused
+		glm::ivec4 LightCounts{ 0, 0, 0, 0 };                      // x = point lights in Points, y = spot lights in Spots
 		static constexpr uint32_t MaxPointLights = 16;
 		static constexpr uint32_t MaxSpotLights = 8;
 		PointLightData Points[MaxPointLights];
 		SpotLightData Spots[MaxSpotLights];
 	};
+
+	// std140 offsets of the Lights block: catch a layout edit that breaks the shader mirror.
+	static_assert(sizeof(SceneLightData) == 960, "SceneLightData must mirror the std140 Lights block in 3DMeshShader.glsl");
+	static_assert(offsetof(SceneLightData, CameraPosition) == 32 && offsetof(SceneLightData, LightCounts) == 48, "Lights block header layout changed");
+	static_assert(offsetof(SceneLightData, Points) == 64 && offsetof(SceneLightData, Spots) == 576, "Lights block array layout changed");
 
 	// Per-draw material parameters (MeshRendererComponent fields, minus the mesh itself).
 	struct MeshDrawParams

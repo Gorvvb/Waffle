@@ -198,14 +198,12 @@ namespace Waffle {
 		}
 
 		VkPipeline vkPipeline = pipeline->Resolve(va);
-		WF_CORE_INFO("VK draw: pipeline resolved");
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vkPipeline);
 
 		auto* shader = dynamic_cast<VulkanShader*>(pipeline->GetShader().get());
 		if (!shader)
 			return;
 		shader->BindAndFlushDescriptors(cmd, ctx->GetCurrentFrameIndex());
-		WF_CORE_INFO("VK draw: descriptors flushed");
 		shader->FlushPushConstants(cmd);
 
 		VkViewport vp = ctx->GetCurrentViewport();
@@ -214,7 +212,6 @@ namespace Waffle {
 		vkCmdSetScissor(cmd, 0, 1, &sc);
 
 		BindVertexBuffersAtCurrentSlice(cmd, va);
-		WF_CORE_INFO("VK draw: vertex buffers bound");
 
 		VkBuffer idxBuf = va->GetVkIndexBuffer();
 		WF_CORE_ASSERT(idxBuf != VK_NULL_HANDLE, "No index buffer bound!");

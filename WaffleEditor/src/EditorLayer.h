@@ -37,9 +37,12 @@ namespace Waffle {
 		void SaveScene();
 		void SaveSceneAs();
 
-		void SaveProjectSettings();
-		void SaveEditorConfig();
+		// `backendName` (nullptr = the backend that is running) is what later launches should use.
+		void SaveProjectSettings(const char* backendName = nullptr);
+		void SaveEditorConfig(const char* backendName = nullptr);
 		void LoadEditorConfig();
+		// Opens the project or scene named on the command line, or the last one used when none is.
+		void OpenInitialProject(const ApplicationCommandLineArgs& args);
 		void SetCurrentProjectAsDefaultTemplate();
 
 		void NewProject();
@@ -77,6 +80,11 @@ namespace Waffle {
 		void UI_ProjectSettings();
 		void UI_SettingsPanel();
 		void UI_ExportModal();
+
+		// Switches the viewport to a three-quarter view the first time a scene holds meshes
+		// while the camera has never been orbited (the head-on default suits 2D only).
+		void ApplyDefault3DView();
+		bool m_Default3DViewApplied = false;
 
 		void UpdateWindowTitle();
 

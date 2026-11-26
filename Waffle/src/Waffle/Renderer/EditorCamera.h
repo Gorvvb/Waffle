@@ -34,6 +34,10 @@ namespace Waffle {
 		inline float GetDistance() const { return m_Distance; }
 		inline void SetDistance(float distance) { m_Distance = distance; }
 
+		// Orbit angles in radians: positive pitch looks down, positive yaw swings the camera
+		// round towards -X while it keeps looking at the focal point.
+		inline void SetOrbit(float pitch, float yaw) { m_Pitch = pitch; m_Yaw = yaw; UpdateView(); }
+
 		inline const glm::vec3& GetFocalPoint() const { return m_FocalPoint; }
 		inline void SetFocalPoint(const glm::vec3& focalPoint) { m_FocalPoint = focalPoint; }
 

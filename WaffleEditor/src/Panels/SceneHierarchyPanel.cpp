@@ -1568,23 +1568,54 @@ namespace Waffle {
 
 		DrawComponent<LightComponent>("Light (3D)", entity, [](auto& component)
 		{
+			auto tooltip = [](const char* text)
+			{
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("%s", text);
+			};
+			const bool isDirectional = component.Type == LightComponent::LightType::Directional;
+
 			UI::BeginPropertyGrid();
 			const char* lightTypeStrings[] = { "Directional", "Point", "Spot" };
 			int currentLightType = (int)component.Type;
 			if (UI::PropertyDropdown("Type", lightTypeStrings, 3, &currentLightType))
-				component.Type = (LightComponent::LightType)currentLightType;
+			{
+				auto newType = (LightComponent::LightType)currentLightType;
+				// Carry the per-type default when the intensity has not been tuned yet.
+				if (component.Intensity == LightComponent::DefaultIntensity(component.Type))
+					component.Intensity = LightComponent::DefaultIntensity(newType);
+				component.Type = newType;
+			}
+			tooltip("Directional: parallel rays set by the entity's rotation.\n"
+					"Point: shines in every direction from the entity's position.\n"
+					"Spot: a cone pointing along the entity's forward (-Z) axis.");
 
 			UI::DrawColorEdit3("Color", component.Color);
-			UI::PropertyFloat("Intensity", component.Intensity, 0.1f, 0.0f, 100.0f);
+			tooltip("Light color.");
 
-			if (component.Type != LightComponent::LightType::Directional)
+			if (isDirectional)
+			{
+				UI::PropertyFloat("Intensity", component.Intensity, 0.02f, 0.0f, 100.0f);
+				tooltip("Brightness of the light. 1.0 shows a white surface facing it at full\n"
+						"brightness; higher values roll off smoothly instead of clipping.");
+			}
+			else
+			{
+				UI::PropertyFloat("Intensity", component.Intensity, 0.25f, 0.0f, 100000.0f);
+				tooltip("Brightness 1 unit away from the light. Falls off with the inverse square\n"
+						"of the distance: 2 units away is 4x dimmer, 3 units away 9x.");
 				UI::PropertyFloat("Range", component.Range, 0.25f, 0.5f, 500.0f);
+				tooltip("Distance at which the light has faded to zero.\n"
+						"Drawn as a wire sphere (point) or cone (spot) while the light is selected.");
+			}
+
 			if (component.Type == LightComponent::LightType::Spot)
 			{
-				UI::PropertyFloat("Inner Cone", component.InnerConeAngleDeg, 1.0f, 1.0f, 89.0f);
-				UI::PropertyFloat("Outer Cone", component.OuterConeAngleDeg, 1.0f, 1.0f, 89.0f);
-				if (component.OuterConeAngleDeg < component.InnerConeAngleDeg)
-					component.OuterConeAngleDeg = component.InnerConeAngleDeg;
+				UI::PropertyFloat("Inner Cone", component.InnerConeAngleDeg, 0.5f, 1.0f, 89.0f);
+				tooltip("Angle (degrees) of the fully lit center of the cone.");
+				UI::PropertyFloat("Outer Cone", component.OuterConeAngleDeg, 0.5f, 1.0f, 89.0f);
+				tooltip("Angle (degrees) at which the light has faded out completely.");
+				component.OuterConeAngleDeg = glm::max(component.OuterConeAngleDeg, component.InnerConeAngleDeg);
 			}
 			UI::EndPropertyGrid();
 		});

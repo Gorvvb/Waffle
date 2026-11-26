@@ -199,10 +199,19 @@ namespace Waffle {
 		enum class LightType { Directional = 0, Point, Spot };
 		LightType Type = LightType::Point;
 		glm::vec3 Color = { 1.0f, 1.0f, 1.0f };
-		float Intensity = 1.0f;
-		float Range = 10.0f;                  // point & spot falloff radius
-		float InnerConeAngleDeg = 30.0f;      // spot full-brightness cone
-		float OuterConeAngleDeg = 45.0f;      // spot zero-brightness cone
+		// 1.0 lights a white surface that faces the light to its full brightness (at unit distance
+		// for point/spot lights, which fall off with the inverse square of the distance).
+		float Intensity = DefaultIntensity(LightType::Point);
+		float Range = 10.0f;                  // point & spot: distance at which the light has faded to zero
+		float InnerConeAngleDeg = 30.0f;      // spot: fully lit center of the cone
+		float OuterConeAngleDeg = 45.0f;      // spot: where the light fades out completely
+
+		// Starting intensity per type: the inspector adopts it when the type changes on a light
+		// whose intensity is still the previous type's default.
+		static constexpr float DefaultIntensity(LightType type)
+		{
+			return type == LightType::Directional ? 1.0f : 10.0f;
+		}
 
 		LightComponent() = default;
 		LightComponent(const LightComponent&) = default;

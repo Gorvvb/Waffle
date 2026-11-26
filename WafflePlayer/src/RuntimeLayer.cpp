@@ -195,7 +195,8 @@ namespace Waffle {
 
 			// Screenshot: WAFFLE_DUMP_FRAME=<n> writes frame<n>.bmp on the nth rendered frame.
 			// Useful for headless visual checks of scenes that have no script-driven quit.
-			if (const char* dumpAt = std::getenv("WAFFLE_DUMP_FRAME"))
+			// OpenGL only (it reads the framebuffer through GL); ignored on other backends.
+			if (const char* dumpAt = std::getenv("WAFFLE_DUMP_FRAME"); dumpAt && Renderer::GetAPI() == RendererAPI::API::OpenGL)
 			{
 				static int dumpAtFrame = atoi(dumpAt);
 				if (dumpAtFrame >= 0 && (int)m_FrameCount == dumpAtFrame)

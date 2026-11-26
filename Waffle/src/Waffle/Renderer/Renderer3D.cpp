@@ -57,6 +57,7 @@ namespace Waffle {
 		Frustum2D ActiveFrustum;
 
 		glm::mat4 ViewProjection;
+		glm::vec4 CameraPosition{ 0.0f, 0.0f, 0.0f, 1.0f }; // world space; the shader needs it for specular highlights
 
 		// Camera data goes through the shared binding-0 UBO owned by Renderer2D (see note in Renderer2D.h);
 		// only the Lights UBO is 3D-specific.
@@ -152,6 +153,7 @@ namespace Waffle {
 		InitShaders();
 
 		s_Data.ViewProjection = camera.GetProjection() * glm::inverse(transform);
+		s_Data.CameraPosition = transform[3];
 		Renderer::GetCommandBuffer()->UpdateUniformBuffer(Renderer2D::GetCameraUniformBuffer(),
 			&s_Data.ViewProjection, sizeof(glm::mat4), 0);
 		s_Data.ActiveFrustum = Frustum2D::FromProjectionAndView(camera.GetProjection(), glm::inverse(transform));
@@ -165,6 +167,7 @@ namespace Waffle {
 		InitShaders();
 
 		s_Data.ViewProjection = camera.GetViewProjection();
+		s_Data.CameraPosition = glm::vec4(camera.GetPosition(), 1.0f);
 		Renderer::GetCommandBuffer()->UpdateUniformBuffer(Renderer2D::GetCameraUniformBuffer(),
 			&s_Data.ViewProjection, sizeof(glm::mat4), 0);
 		s_Data.ActiveFrustum = Frustum2D::FromProjectionAndView(camera.GetProjection(), camera.GetViewMatrix());
@@ -174,8 +177,12 @@ namespace Waffle {
 
 	void Renderer3D::SubmitLights(const SceneLightData& lights)
 	{
+		// One upload per frame: the Vulkan UBO ring gives every SetData its own slice, so the
+		// viewer position is merged into the same block instead of being written separately.
+		SceneLightData block = lights;
+		block.CameraPosition = s_Data.CameraPosition;
 		Renderer::GetCommandBuffer()->UpdateUniformBuffer(s_Data.LightUniformBuffer,
-			&lights, sizeof(SceneLightData), 0);
+			&block, sizeof(SceneLightData), 0);
 	}
 
 	void Renderer3D::StartBatch()

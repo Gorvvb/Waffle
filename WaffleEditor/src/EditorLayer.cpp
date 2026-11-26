@@ -15,6 +15,7 @@
 #include "Waffle/Renderer/RendererAPI.h"
 #include <Box2D/include/box2d/box2d.h>
 
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
@@ -86,6 +87,44 @@ namespace Waffle {
 		return p;
 	}
 
+	static std::filesystem::path GetEditorConfigPath()
+	{
+		std::filesystem::path exeDir = PlatformUtils::GetExecutablePath().parent_path();
+		if (!exeDir.empty())
+			return exeDir / "editor_config.yaml";
+		return "editor_config.yaml";
+	}
+
+	// The scene the editor config last had open in `projectPath`: the absolute path first, then the
+	// project-relative hint (for a moved or renamed project folder). Empty when none is recorded
+	// for that project or the file no longer exists.
+	static std::filesystem::path LastOpenedSceneOf(const std::filesystem::path& projectPath)
+	{
+		std::error_code ec;
+		std::filesystem::path configPath = GetEditorConfigPath();
+		if (!std::filesystem::exists(configPath, ec))
+			return {};
+
+		try
+		{
+			YAML::Node cfg = YAML::LoadFile(configPath.string())["EditorConfig"];
+			if (!cfg || !cfg["LastOpenedProject"])
+				return {};
+
+			std::filesystem::path lastProject(cfg["LastOpenedProject"].as<std::string>());
+			if (!std::filesystem::exists(lastProject, ec) || !std::filesystem::equivalent(lastProject, projectPath, ec))
+				return {};
+
+			std::filesystem::path scene = cfg["LastOpenedScene"] ? std::filesystem::path(cfg["LastOpenedScene"].as<std::string>()) : std::filesystem::path();
+			if (scene.empty() || !std::filesystem::exists(scene, ec))
+				scene = cfg["LastOpenedSceneRelative"] ? ResolveFromProjectRoot(cfg["LastOpenedSceneRelative"].as<std::string>(), projectPath) : std::filesystem::path();
+			if (scene.empty() || !std::filesystem::exists(scene, ec))
+				return {};
+			return scene;
+		}
+		catch (...) { return {}; }
+	}
+
 	EditorLayer::EditorLayer()
 	{}
 
@@ -139,23 +178,8 @@ namespace Waffle {
 		m_EditorScene = CreateRef<Scene>();
 		m_ActiveScene = m_EditorScene;
 
-		// Open project / scene from command line or default project
-		auto commandLineArgs = Application::Get().GetSpecification().CommandLineArgs;
-		if (commandLineArgs.Count > 1)
-		{
-			std::filesystem::path argPath(commandLineArgs[1]);
-			if (std::filesystem::exists(argPath))
-			{
-				if (std::filesystem::is_directory(argPath))
-					OpenProjectAtPath(argPath);
-				else
-					OpenScene(argPath.string());
-			}
-		}
-		else
-		{
-			LoadEditorConfig();
-		}
+		// Open the project / scene named on the command line, else the last one used.
+		OpenInitialProject(Application::Get().GetSpecification().CommandLineArgs);
 
 		m_EditorCamera = EditorCamera(30.0f, 1.778f, 0.1f, 1000.0f);
 		Renderer2D::SetLineWidth(4.0f);
@@ -253,6 +277,7 @@ namespace Waffle {
 		// Camera update (editor mode only)
 		if (m_SceneState == SceneState::Edit)
 		{
+			ApplyDefault3DView();
 			m_EditorCamera.OnUpdate(ts);
 		}
 
@@ -343,6 +368,7 @@ namespace Waffle {
 
 		OnOverlayRender();
 		Renderer::GetCommandBuffer()->EndRenderPass();
+
 	}
 
 	// Unprojects an ImGui mouse pos onto the z=0 plane via a near->far ray; fixed-NDC projection breaks with perspective (near-clip sliver).
@@ -1770,6 +1796,116 @@ namespace Waffle {
 		return false;
 	}
 
+	// The viewport's head-on default suits 2D, but it shows a single flat face of a mesh (one
+	// normal, so one flat color) and the floor edge-on. The first scene that holds meshes in a
+	// session switches to a three-quarter view - only while the camera has never been orbited,
+	// and never again afterwards, so the view is always the user's own.
+	void EditorLayer::ApplyDefault3DView()
+	{
+		if (m_Default3DViewApplied || !m_ActiveScene)
+			return;
+		auto meshView = m_ActiveScene->GetRegistry().view<MeshRendererComponent>(entt::exclude<DisabledComponent>);
+		if (meshView.begin() == meshView.end())
+			return;
+
+		m_Default3DViewApplied = true;
+		if (m_EditorCamera.GetPitch() != 0.0f || m_EditorCamera.GetYaw() != 0.0f)
+			return;
+
+		m_EditorCamera.SetOrbit(0.45f, -0.6f);
+		if (m_EditorCamera.GetDistance() == 10.0f)
+			m_EditorCamera.SetDistance(6.0f);
+	}
+
+	// Circle in the plane spanned by axisA / axisB, drawn as depth-tested lines.
+	static void DrawWireCircle(const glm::vec3& center, const glm::vec3& axisA, const glm::vec3& axisB, float radius, const glm::vec4& color, int segments = 40)
+	{
+		glm::vec3 previous = center + axisA * radius;
+		for (int i = 1; i <= segments; i++)
+		{
+			const float angle = glm::two_pi<float>() * (float)i / (float)segments;
+			const glm::vec3 point = center + (axisA * glm::cos(angle) + axisB * glm::sin(angle)) * radius;
+			Renderer2D::DrawLine(previous, point, color);
+			previous = point;
+		}
+	}
+
+	// Any unit vector perpendicular to `direction`.
+	static glm::vec3 AnyPerpendicular(const glm::vec3& direction)
+	{
+		const glm::vec3 helper = (glm::abs(direction.y) < 0.9f) ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+		return glm::normalize(glm::cross(direction, helper));
+	}
+
+	// Light gizmos (edit mode): a small cross marks every light in its own color, so a light
+	// inside geometry stays visible. The selected light also shows the volume it covers - the
+	// range sphere of a point light, the cone of a spot light - matching the inspector's Range.
+	static void DrawLightGizmos(Scene* scene, Entity selected)
+	{
+		Entity selectedLight = (selected && selected.HasComponent<LightComponent>()) ? selected : Entity{};
+		auto lightView = scene->GetRegistry().view<TransformComponent, LightComponent>(entt::exclude<DisabledComponent>);
+		for (auto e : lightView)
+		{
+			Entity entity{ e, scene };
+			const auto& light = entity.GetComponent<LightComponent>();
+
+			// World space, so gizmos follow lights that are parented under other entities.
+			const glm::mat4 world = scene->GetWorldTransform(entity);
+			const glm::vec3 position(world[3]);
+			const glm::vec3 forwardVector = glm::mat3(world) * glm::vec3(0.0f, 0.0f, -1.0f);
+			const glm::vec3 forward = (glm::length(forwardVector) > 0.0f) ? glm::normalize(forwardVector) : glm::vec3(0.0f, 0.0f, -1.0f);
+
+			const glm::vec3 rgb = glm::clamp(light.Color, 0.3f, 1.0f);
+			const glm::vec4 color(rgb, 1.0f);
+			const glm::vec4 rangeColor(rgb, 0.55f);
+			const bool isSelected = entity == selectedLight;
+
+			constexpr float size = 0.12f;
+			Renderer2D::DrawLine(position + glm::vec3(-size, 0, 0), position + glm::vec3(size, 0, 0), color);
+			Renderer2D::DrawLine(position + glm::vec3(0, -size, 0), position + glm::vec3(0, size, 0), color);
+			Renderer2D::DrawLine(position + glm::vec3(0, 0, -size), position + glm::vec3(0, 0, size), color);
+
+			switch (light.Type)
+			{
+			case LightComponent::LightType::Directional:
+			{
+				// Parallel rays: three offset lines along the travel direction.
+				const glm::vec3 side = AnyPerpendicular(forward) * 0.25f;
+				for (int i = -1; i <= 1; i++)
+					Renderer2D::DrawLine(position + side * (float)i, position + side * (float)i + forward * 1.2f, color);
+				break;
+			}
+			case LightComponent::LightType::Point:
+				if (isSelected)
+				{
+					DrawWireCircle(position, glm::vec3(1, 0, 0), glm::vec3(0, 0, 1), light.Range, rangeColor);
+					DrawWireCircle(position, glm::vec3(1, 0, 0), glm::vec3(0, 1, 0), light.Range, rangeColor);
+					DrawWireCircle(position, glm::vec3(0, 1, 0), glm::vec3(0, 0, 1), light.Range, rangeColor);
+				}
+				break;
+			case LightComponent::LightType::Spot:
+			{
+				// The axis out to the range; the rim and edges of the cone when selected.
+				const float radius = light.Range * glm::tan(glm::radians(light.OuterConeAngleDeg));
+				const glm::vec3 rimCenter = position + forward * light.Range;
+				const glm::vec3 axisA = AnyPerpendicular(forward);
+				const glm::vec3 axisB = glm::cross(forward, axisA);
+				Renderer2D::DrawLine(position, rimCenter, color);
+				if (isSelected)
+				{
+					DrawWireCircle(rimCenter, axisA, axisB, radius, rangeColor);
+					for (int i = 0; i < 4; i++)
+					{
+						const float angle = glm::half_pi<float>() * (float)i;
+						Renderer2D::DrawLine(position, rimCenter + (axisA * glm::cos(angle) + axisB * glm::sin(angle)) * radius, rangeColor);
+					}
+				}
+				break;
+			}
+			}
+		}
+	}
+
 	// Overlay
 	void EditorLayer::OnOverlayRender()
 	{
@@ -1786,49 +1922,46 @@ namespace Waffle {
 			Renderer2D::BeginScene(m_EditorCamera);
 		}
 
-		// 3D grid (edit mode, only when the scene has 3D content): XZ plane at y=0 drawn with the
-		// depth-tested line batch, so meshes occlude it naturally.
+		// 3D grid (edit mode, only when the scene has 3D content): XZ plane just under y=0, so floors
+		// resting on y=0 cover it. Drawn as flat quads rather than GL lines: OpenGL stamps every
+		// fragment of a wide line with the depth of the line's centre, so at a grazing angle a line
+		// running under the floor still wins the depth test and shows through it.
 		if (m_SceneState == SceneState::Edit &&
 			(!m_ActiveScene->GetRegistry().view<MeshRendererComponent>().empty() ||
 			 !m_ActiveScene->GetRegistry().view<LightComponent>().empty() ||
 			 !m_ActiveScene->GetRegistry().view<Rigidbody3DComponent>().empty()))
 		{
 			constexpr int extent = 16;
+			constexpr float gridY = -0.005f;
 			const glm::vec4 minor(0.32f, 0.32f, 0.34f, 1.0f);
 			const glm::vec4 major(0.45f, 0.45f, 0.48f, 1.0f);
+
+			// A world-space strip of the given width between two points of the XZ plane.
+			auto gridStrip = [](const glm::vec2& fromXZ, const glm::vec2& toXZ, float width, float height, const glm::vec4& color)
+			{
+				const glm::vec2 delta = toXZ - fromXZ;
+				const glm::vec2 middle = (fromXZ + toXZ) * 0.5f;
+				// The quad is authored in the XY plane: tip it flat (XZ), aim it along the strip, then place it.
+				const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(middle.x, height, middle.y))
+					* glm::rotate(glm::mat4(1.0f), glm::atan(delta.x, delta.y), glm::vec3(0.0f, 1.0f, 0.0f))
+					* glm::rotate(glm::mat4(1.0f), glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f))
+					* glm::scale(glm::mat4(1.0f), glm::vec3(width, glm::length(delta), 1.0f));
+				Renderer2D::DrawQuad(transform, color);
+			};
+
 			for (int i = -extent; i <= extent; i++)
 			{
-				const glm::vec4& color = (i % 4 == 0) ? major : minor;
-				Renderer2D::DrawLine({ (float)i, 0.0f, (float)-extent }, { (float)i, 0.0f, (float)extent }, color);
-				Renderer2D::DrawLine({ (float)-extent, 0.0f, (float)i }, { (float)extent, 0.0f, (float)i }, color);
+				const bool isMajor = (i % 4 == 0);
+				const glm::vec4& color = isMajor ? major : minor;
+				const float width = isMajor ? 0.02f : 0.012f;
+				gridStrip(glm::vec2((float)i, (float)-extent), glm::vec2((float)i, (float)extent), width, gridY, color);
+				gridStrip(glm::vec2((float)-extent, (float)i), glm::vec2((float)extent, (float)i), width, gridY, color);
 			}
 		}
 
-		// Light gizmos: a small cross at each light's position (in its own color) and, for
-		// directional/spot lights, a line showing the direction the light travels. Without this
-		// a light entity inside geometry is invisible and impossible to place.
-		{
-			auto lightView = m_ActiveScene->GetRegistry().view<TransformComponent, LightComponent>(entt::exclude<DisabledComponent>);
-			for (auto e : lightView)
-			{
-				Entity entity{ e, m_ActiveScene.get() };
-				const auto& transform = entity.GetComponent<TransformComponent>();
-				const auto& light = entity.GetComponent<LightComponent>();
-				const glm::vec3 position(m_ActiveScene->GetWorldTransform(entity)[3]);
-				const glm::vec4 color = glm::vec4(glm::clamp(light.Color, 0.15f, 1.0f), 1.0f);
-
-				constexpr float s = 0.15f;
-				Renderer2D::DrawLine(position + glm::vec3(-s, 0, 0), position + glm::vec3(s, 0, 0), color);
-				Renderer2D::DrawLine(position + glm::vec3(0, -s, 0), position + glm::vec3(0, s, 0), color);
-				Renderer2D::DrawLine(position + glm::vec3(0, 0, -s), position + glm::vec3(0, 0, s), color);
-
-				if (light.Type != LightComponent::LightType::Point)
-				{
-					const glm::vec3 direction = glm::quat(transform.Rotation) * glm::vec3(0.0f, 0.0f, -1.0f);
-					Renderer2D::DrawLine(position, position + direction * 1.5f, color);
-				}
-			}
-		}
+		// Light gizmos (edit mode only - the game view stays clean).
+		if (m_SceneState == SceneState::Edit)
+			DrawLightGizmos(m_ActiveScene.get(), m_SceneHierarchyPanel.GetSelectedEntity());
 
 		// Tile brush preview: the cell under the mouse, tinted by mode.
 		if (m_SceneState == SceneState::Edit && m_TilePaintMode != 0 && m_ViewportHovered)
@@ -2142,10 +2275,13 @@ namespace Waffle {
 
 		// Merge: pick up any new scenes not yet in the saved list
 		RebuildSceneList();
+
+		// Read before the config is re-saved below: that save records the current (not yet opened) scene.
+		std::filesystem::path lastScene = LastOpenedSceneOf(projectPath);
+
 		UpdateWindowTitle();
 		SaveEditorConfig();
 
-		// Open the first available scene
 		std::filesystem::path defaultScene;
 
 		// Prefer Scenes/ subdirectory
@@ -2178,7 +2314,11 @@ namespace Waffle {
 			}
 		}
 
-		if (!defaultScene.empty())
+		// Back in the scene the project was last edited in; a project opened for the first time
+		// gets the first scene found.
+		if (!lastScene.empty())
+			OpenScene(lastScene);
+		else if (!defaultScene.empty())
 			OpenScene(defaultScene);
 		else
 			NewScene();
@@ -2368,15 +2508,7 @@ namespace Waffle {
 	}
 
 	// Project settings persistence
-	static std::filesystem::path GetEditorConfigPath()
-	{
-		std::filesystem::path exeDir = PlatformUtils::GetExecutablePath().parent_path();
-		if (!exeDir.empty())
-			return exeDir / "editor_config.yaml";
-		return "editor_config.yaml";
-	}
-
-	void EditorLayer::SaveProjectSettings()
+	void EditorLayer::SaveProjectSettings(const char* backendName)
 	{
 		if (m_ProjectName.empty())
 			return;
@@ -2393,7 +2525,8 @@ namespace Waffle {
 		config.Name = appName;
 		config.IconPath = std::string(m_ExportIconPathBuffer);
 		config.Gravity = m_ProjectGravity;
-		config.Backend = Renderer::GetAPI() == RendererAPI::API::OpenGL ? "OpenGL" : "Vulkan";
+		config.Backend = backendName ? backendName
+			: (Renderer::GetAPI() == RendererAPI::API::OpenGL ? "OpenGL" : "Vulkan");
 		// Stored project-root-relative so project.wproj stays portable.
 		for (const auto& p : m_SceneList)
 			config.Scenes.push_back(MakeProjectRelative(p, m_ProjectPath));
@@ -2401,7 +2534,7 @@ namespace Waffle {
 		WriteRuntimeProjectConfig(assetsDir, config);
 	}
 
-	void EditorLayer::SaveEditorConfig()
+	void EditorLayer::SaveEditorConfig(const char* backendName)
 	{
 		std::filesystem::path configPath = GetEditorConfigPath();
 
@@ -2418,8 +2551,8 @@ namespace Waffle {
 			if (!ec && !rel.empty() && rel.native()[0] != '.')
 				out << YAML::Key << "LastOpenedProjectRelative" << YAML::Value << rel.string();
 		}
-		const char* backendName = Renderer::GetAPI() == RendererAPI::API::OpenGL ? "OpenGL" : "Vulkan";
-		out << YAML::Key << "Backend" << YAML::Value << backendName;
+		out << YAML::Key << "Backend" << YAML::Value << (backendName ? std::string(backendName)
+			: std::string(Renderer::GetAPI() == RendererAPI::API::OpenGL ? "OpenGL" : "Vulkan"));
 
 		if (!m_EditorScenePath.empty())
 		{
@@ -2454,9 +2587,8 @@ namespace Waffle {
 				if (cfg)
 				{
 					std::string lastProjStr = cfg["LastOpenedProject"] ? cfg["LastOpenedProject"].as<std::string>() : "";
-					std::string lastSceneStr = cfg["LastOpenedScene"] ? cfg["LastOpenedScene"].as<std::string>() : "";
 
-					// Absolute path wins; if it broke (drive moved, folder renamed), the relative hints keep things working.
+					// Absolute path wins; if it broke (drive moved, folder renamed), the relative hint keeps things working.
 					if (!lastProjStr.empty() && !std::filesystem::exists(lastProjStr))
 					{
 						if (cfg["LastOpenedProjectRelative"])
@@ -2470,20 +2602,9 @@ namespace Waffle {
 
 					if (!lastProjStr.empty() && std::filesystem::exists(lastProjStr))
 					{
+						// OpenProjectAtPath also reopens the scene this project was last edited in.
 						OpenProjectAtPath(lastProjStr);
 						opened = true;
-
-						if (!lastSceneStr.empty() && std::filesystem::exists(lastSceneStr))
-						{
-							OpenScene(lastSceneStr);
-						}
-						else if (cfg["LastOpenedSceneRelative"])
-						{
-							std::filesystem::path relScene = ResolveFromProjectRoot(
-								cfg["LastOpenedSceneRelative"].as<std::string>(), m_ProjectPath);
-							if (std::filesystem::exists(relScene))
-								OpenScene(relScene);
-						}
 					}
 				}
 			}
@@ -2496,6 +2617,38 @@ namespace Waffle {
 			if (!defaultProj.empty())
 				OpenProjectAtPath(defaultProj);
 		}
+	}
+
+	// The first argument that names an existing file or folder is the project or scene to open;
+	// everything else is an option (`-backend <name>`). The launcher and the backend-switch
+	// relaunch pass the project path this way. Without a usable path, the last project is reopened.
+	void EditorLayer::OpenInitialProject(const ApplicationCommandLineArgs& args)
+	{
+		for (int i = 1; i < args.Count; i++)
+		{
+			const char* arg = args[i];
+			if (!arg || arg[0] == 0 || arg[0] == '-')
+			{
+				if (arg && std::strcmp(arg, "-backend") == 0)
+					i++; // the option's value is not a path
+				continue;
+			}
+
+			std::filesystem::path target(arg);
+			if (!std::filesystem::exists(target))
+			{
+				WF_WARN("Editor: '{0}' from the command line does not exist", arg);
+				continue;
+			}
+
+			if (std::filesystem::is_directory(target))
+				OpenProjectAtPath(target);
+			else
+				OpenScene(target.string());
+			return;
+		}
+
+		LoadEditorConfig();
 	}
 
 	void EditorLayer::SetCurrentProjectAsDefaultTemplate()
@@ -2592,22 +2745,33 @@ namespace Waffle {
 
 		if (!m_EditorScenePath.empty())
 			SaveScene();
+		// Both files record the backend that is about to run, so the relaunched editor - and later
+		// launches from the Hub - come up on it.
+		if (!m_ProjectPath.empty())
+			SaveProjectSettings(backend.c_str());
+		SaveEditorConfig(backend.c_str());
+
+		// Relaunch on the requested backend. LaunchProcess supplies the executable itself, so the
+		// arguments are only the project (reopened in the scene it was last edited in) and the
+		// backend; with no project the new editor falls back to the last one used.
+		std::filesystem::path exePath = PlatformUtils::GetExecutablePath();
+		std::string args;
+		if (!m_ProjectPath.empty())
+			args += "\"" + m_ProjectPath.string() + "\" ";
+		args += "-backend " + backend;
+		WF_CORE_INFO("Switching render backend to {0}: relaunching the editor", backend);
+
+		if (PlatformUtils::LaunchProcess(exePath, args, exePath.parent_path()))
+		{
+			Application::Get().Close();
+			return;
+		}
+
+		// Nothing was started: keep this editor running and put its real backend back on record.
+		WF_CORE_ERROR("Editor: could not relaunch on the {0} backend - staying on {1}", backend, currentBackend);
 		if (!m_ProjectPath.empty())
 			SaveProjectSettings();
 		SaveEditorConfig();
-
-		// Relaunch with the project path (if any) and the requested backend; the new process
-		// reopens the project from the editor config when no path is passed.
-		std::filesystem::path exePath = PlatformUtils::GetExecutablePath();
-
-		std::string args = "\"" + exePath.string() + "\"";
-		if (!m_ProjectPath.empty())
-			args += " \"" + m_ProjectPath.string() + "\"";
-		args += " -backend " + backend;
-
-		PlatformUtils::LaunchProcess(exePath, args);
-
-		Application::Get().Close();
 	}
 
 	void EditorLayer::UpdateWindowTitle()
