@@ -341,6 +341,13 @@ namespace Waffle {
 	bool CSharpScriptEngine::s_QuitRequested = false;
 
 	std::unordered_map<int, bool> CSharpScriptEngine::s_PrevKeyStates;
+	// Mouse delta tracking (raw window coordinates; cleared when cursor lock engages).
+	static float s_MouseDeltaX = 0.0f;
+	static float s_MouseDeltaY = 0.0f;
+	static float s_LastMouseX = 0.0f;
+	static float s_LastMouseY = 0.0f;
+	static bool s_HasLastMouse = false;
+
 	std::unordered_map<int, bool> CSharpScriptEngine::s_CurrKeyStates;
 	std::unordered_map<int, bool> CSharpScriptEngine::s_PrevMouseStates;
 	std::unordered_map<int, bool> CSharpScriptEngine::s_CurrMouseStates;
@@ -1220,6 +1227,34 @@ namespace Waffle {
 			s_PrevMouseStates[btn] = curr;
 			curr = Input::IsMouseButtonPressed((MouseCode)btn);
 		}
+
+		float mx = Input::GetMouseX();
+		float my = Input::GetMouseY();
+		if (s_HasLastMouse)
+		{
+			s_MouseDeltaX = mx - s_LastMouseX;
+			s_MouseDeltaY = my - s_LastMouseY;
+		}
+		else
+		{
+			// First frame has no reference point - no movement.
+			s_MouseDeltaX = 0.0f;
+			s_MouseDeltaY = 0.0f;
+			s_HasLastMouse = true;
+		}
+		s_LastMouseX = mx;
+		s_LastMouseY = my;
+	}
+
+	float CSharpScriptEngine::GetMouseDeltaX() { return s_MouseDeltaX; }
+	float CSharpScriptEngine::GetMouseDeltaY() { return s_MouseDeltaY; }
+
+	void CSharpScriptEngine::ResetMouseDelta()
+	{
+		s_MouseDeltaX = 0.0f;
+		s_MouseDeltaY = 0.0f;
+		s_LastMouseX = Input::GetMouseX();
+		s_LastMouseY = Input::GetMouseY();
 	}
 
 } // namespace Waffle

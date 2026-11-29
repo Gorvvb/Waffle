@@ -168,6 +168,88 @@ public readonly unsafe struct Transform2D
     public void Translate(Vector3 delta) => NativeApi.Translate(_entity.Id, delta.X, delta.Y, delta.Z);
 }
 
+/// <summary>
+/// Full transform view for 2D and 3D entities: position, rotation (Euler, radians), scale,
+/// plus the world-space view axes derived from the rotation. Maps to the same component as
+/// Transform2D - use either view for the same entity (this one is the 3D-friendly spelling).
+/// </summary>
+public readonly unsafe struct Transform
+{
+    private readonly Entity _entity;
+    internal Transform(Entity entity) => _entity = entity;
+
+    public Vector3 Position
+    {
+        get => _entity.Position;
+        set => _entity.Position = value;
+    }
+
+    /// <summary>Euler rotation in radians (x = pitch, y = yaw, z = roll).</summary>
+    public Vector3 Rotation
+    {
+        get => Interop.GetRotation(_entity.Id);
+        set => Interop.SetRotation(_entity.Id, value);
+    }
+
+    public Vector3 Scale
+    {
+        get => Interop.GetScale(_entity.Id);
+        set => Interop.SetScale(_entity.Id, value);
+    }
+
+    /// <summary>Pitch in radians (rotation around X). Positive looks up.</summary>
+    public float Pitch { get => Rotation.X; set => Rotation = new Vector3(value, Rotation.Y, Rotation.Z); }
+
+    /// <summary>Yaw in radians (rotation around Y). Positive turns left.</summary>
+    public float Yaw { get => Rotation.Y; set => Rotation = new Vector3(Rotation.X, value, Rotation.Z); }
+
+    /// <summary>Roll in radians (rotation around Z).</summary>
+    public float Roll { get => Rotation.Z; set => Rotation = new Vector3(Rotation.X, Rotation.Y, value); }
+
+    /// <summary>The direction the entity looks along (its rotated -Z axis). Setting it writes a
+    /// pitch/yaw rotation that points at the given direction; the current roll is kept.</summary>
+    public Vector3 Forward
+    {
+        get
+        {
+            Vector3 r = Rotation;
+            Quaternion q = Quaternion.CreateFromYawPitchRoll(r.Y, r.X, r.Z);
+            return Vector3.Normalize(Vector3.Transform(new Vector3(0f, 0f, -1f), q));
+        }
+        set
+        {
+            Vector3 f = Vector3.Normalize(value);
+            float yaw = MathF.Atan2(-f.X, -f.Z);
+            float pitch = MathF.Asin(System.Math.Clamp(f.Y, -1f, 1f));
+            Rotation = new Vector3(pitch, yaw, Roll);
+        }
+    }
+
+    /// <summary>The entity's right axis (its rotated +X axis).</summary>
+    public Vector3 Right
+    {
+        get
+        {
+            Vector3 r = Rotation;
+            Quaternion q = Quaternion.CreateFromYawPitchRoll(r.Y, r.X, r.Z);
+            return Vector3.Normalize(Vector3.Transform(Vector3.UnitX, q));
+        }
+    }
+
+    /// <summary>The entity's up axis (its rotated +Y axis).</summary>
+    public Vector3 Up
+    {
+        get
+        {
+            Vector3 r = Rotation;
+            Quaternion q = Quaternion.CreateFromYawPitchRoll(r.Y, r.X, r.Z);
+            return Vector3.Normalize(Vector3.Transform(Vector3.UnitY, q));
+        }
+    }
+
+    public void Translate(Vector3 worldDelta) => Position += worldDelta;
+}
+
 /// <summary>Sprite view: color, alpha and runtime texture swapping.</summary>
 public readonly unsafe struct SpriteRenderer
 {

@@ -178,6 +178,10 @@ namespace Waffle::CSharpScriptHost {
 		int   (*Raycast3D)(float ox, float oy, float oz, float dx, float dy, float dz, float maxDistance,
 			int32_t* outEntityId, float* outHitX, float* outHitY, float* outHitZ,
 			float* outNormalX, float* outNormalY, float* outNormalZ);
+
+		// Mouse / cursor (append-only ABI: never reorder or remove - only add)
+		void  (*GetMouseDelta)(float* outX, float* outY); // movement since the previous frame, raw window pixels
+		void  (*SetCursorMode)(int mode);                 // 0 normal, 1 hidden, 2 locked (Input::CursorMode)
 	};
 
 } // namespace Waffle::CSharpScriptHost

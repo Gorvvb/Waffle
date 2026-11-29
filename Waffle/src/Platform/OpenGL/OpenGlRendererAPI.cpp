@@ -149,6 +149,24 @@ namespace Waffle {
 		glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &maxUnits);
 		if (maxUnits > 0)
 			m_MaxTextureUnits = (uint32_t)maxUnits;
+
+		// Same for MSAA - cap at 8; beyond that memory cost outweighs the quality gain for our targets.
+		GLint maxSamples = 1;
+		glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+		m_MaxSampleCount = 1;
+		for (uint32_t s : { 8u, 4u, 2u, 1u })
+		{
+			if ((uint32_t)maxSamples >= s)
+			{
+				m_MaxSampleCount = s;
+				break;
+			}
+		}
+	}
+
+	uint32_t OpenGLRendererAPI::GetMaxSampleCount() const
+	{
+		return m_MaxSampleCount;
 	}
 
 	void OpenGLRendererAPI::SetViewPort(uint32_t x, uint32_t y, uint32_t width, uint32_t height)

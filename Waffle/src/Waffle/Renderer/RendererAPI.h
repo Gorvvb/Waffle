@@ -26,6 +26,9 @@ namespace Waffle {
 
 		virtual uint32_t GetMaxTextureSlots() const = 0;
 
+		// Largest MSAA sample count the device supports for framebuffers with our attachment mix (color + integer + depth), as a power of two in [1, 8].
+		virtual uint32_t GetMaxSampleCount() const = 0;
+
 		inline static API GetAPI() { return s_API; }
 		// Must be called BEFORE Renderer::Init (backend is chosen once per process).
 		static void SetAPI(API api);

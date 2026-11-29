@@ -23,11 +23,16 @@ namespace Waffle {
 		enum class Primitive { Cube, Sphere, Cylinder, Capsule, Plane };
 
 		// Interleaved source vertex (the batcher transforms and copies these per draw).
+		// Tangent (last, defaulted) keeps the primitives' positional aggregate initializers valid:
+		// xyz = unit tangent pointing along +U in UV space (Gram-Schmidt against the normal),
+		// w = UV handedness (+1/-1) for reconstructing the bitangent. Computed at load for every
+		// mesh (OBJ and primitives) so normal maps have a tangent frame.
 		struct Vertex
 		{
 			glm::vec3 Position;
 			glm::vec3 Normal;
 			glm::vec2 TexCoord;
+			glm::vec4 Tangent{ 0.0f, 0.0f, 0.0f, 1.0f };
 		};
 
 		// Loads an OBJ relative to the project's asset directory (same resolution rules as textures).

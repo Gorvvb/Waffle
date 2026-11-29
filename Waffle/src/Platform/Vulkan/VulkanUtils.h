@@ -89,7 +89,8 @@ namespace Waffle {
 			uint32_t width, uint32_t height,
 			VkFormat format, VkImageTiling tiling,
 			VkImageUsageFlags usage, VmaMemoryUsage memoryUsage,
-			VkImage& outImage, VmaAllocation& outAllocation, VmaAllocationCreateFlags flags = 0)
+			VkImage& outImage, VmaAllocation& outAllocation, VmaAllocationCreateFlags flags = 0,
+			VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT)
 		{
 			outImage = VK_NULL_HANDLE;
 			outAllocation = VK_NULL_HANDLE;
@@ -105,7 +106,7 @@ namespace Waffle {
 				.extent{.width = width, .height = height, .depth = 1 },
 				.mipLevels = 1,
 				.arrayLayers = 1,
-				.samples = VK_SAMPLE_COUNT_1_BIT,
+				.samples = samples,
 				.tiling = tiling,
 				.usage = usage,
 				.sharingMode = VK_SHARING_MODE_EXCLUSIVE,

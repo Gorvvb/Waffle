@@ -118,6 +118,12 @@ namespace Waffle {
 		static glm::vec2 GetGameViewportSize() { return s_GameViewportSize; }
 		static bool HasGameViewport() { return s_HasGameViewport; }
 
+		// Mouse movement since the previous frame in raw window pixels (0 until the first update;
+		// ResetMouseDelta swallows the virtual-cursor jump when a script engages cursor lock).
+		static float GetMouseDeltaX();
+		static float GetMouseDeltaY();
+		static void ResetMouseDelta();
+
 		// True when editor chrome (not the game viewport) owns the mouse.
 		static bool IsGameplayMouseBlocked();
 

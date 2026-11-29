@@ -20,6 +20,7 @@ namespace Waffle {
 		virtual void Clear() override;
 
 		virtual uint32_t GetMaxTextureSlots() const override;
+		virtual uint32_t GetMaxSampleCount() const override;
 	};
 
 }

@@ -96,6 +96,10 @@ internal static unsafe class NativeApi
     internal static delegate* unmanaged<float, float, float, float, float, float, float,
         int*, float*, float*, float*, float*, float*, float*, int> Raycast3D;
 
+    // Mouse / cursor
+    internal static delegate* unmanaged<float*, float*, void> GetMouseDelta;
+    internal static delegate* unmanaged<int, void> SetCursorMode;
+
     // visual
     internal static delegate* unmanaged<uint, float, float, float, float, void> SetColor;
     internal static delegate* unmanaged<uint, float*, float*, float*, float*, void> GetColor;
@@ -215,6 +219,9 @@ internal static unsafe class NativeApi
         GetBodyType3D = (delegate* unmanaged<uint, int>)fns->GetBodyType3D;
         Raycast3D = (delegate* unmanaged<float, float, float, float, float, float, float,
             int*, float*, float*, float*, float*, float*, float*, int>)fns->Raycast3D;
+
+        GetMouseDelta = (delegate* unmanaged<float*, float*, void>)fns->GetMouseDelta;
+        SetCursorMode = (delegate* unmanaged<int, void>)fns->SetCursorMode;
 
         SetColor = (delegate* unmanaged<uint, float, float, float, float, void>)fns->SetColor;
         GetColor = (delegate* unmanaged<uint, float*, float*, float*, float*, void>)fns->GetColor;

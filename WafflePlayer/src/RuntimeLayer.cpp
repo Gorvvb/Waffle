@@ -4,11 +4,10 @@
 #include "Waffle/Project/RuntimeProjectConfig.h"
 #include "Waffle/Renderer/PostProcessing.h"
 #include "Waffle/Renderer/Renderer.h"
+#include "Waffle/Renderer/RenderCommand.h"
 #include "Waffle/Scripting/CSharpScriptEngine.h"
 
 #include <glm/gtc/matrix_transform.hpp>
-
-#include <glad/glad.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -19,6 +18,7 @@
 namespace Waffle {
 
 	// Writes an uncompressed 24-bit BMP from RGBA8 pixel data (bottom-up rows, as GL reads them).
+	// rgba is RGBA8 with row 0 = top of the image (Framebuffer::ReadAttachmentRGBA8 convention).
 	static void WriteBMP(const char* path, const unsigned char* rgba, uint32_t width, uint32_t height)
 	{
 		const int rowSize = (int)(width * 3 + 3) & ~3;
@@ -39,7 +39,7 @@ namespace Waffle {
 		for (uint32_t y = 0; y < height; y++)
 			for (uint32_t x = 0; x < width; x++)
 			{
-				const unsigned char* src = &rgba[((height - 1 - y) * width + x) * 4];
+				const unsigned char* src = &rgba[(y * width + x) * 4];
 				unsigned char* dst = &bmp[54 + y * rowSize + x * 3];
 				dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0];
 			}
@@ -188,6 +188,12 @@ namespace Waffle {
 				m_Framebuffer->Resize(width, height);
 			}
 
+			// The primary camera's MSAA setting drives the render target's sample count.
+			uint32_t desiredSamples = 1;
+			if (primaryCam)
+				desiredSamples = (uint32_t)primaryCam.GetComponent<CameraComponent>().MSAASamples;
+			m_Framebuffer->SetSampleCount(RenderCommand::ClampSampleCount(desiredSamples));
+
 			cmd->BeginRenderPass(m_Framebuffer);
 
 			int pendingScene = m_Scene->OnUpdateRuntime(ts);
@@ -195,20 +201,20 @@ namespace Waffle {
 
 			// Screenshot: WAFFLE_DUMP_FRAME=<n> writes frame<n>.bmp on the nth rendered frame.
 			// Useful for headless visual checks of scenes that have no script-driven quit.
-			// OpenGL only (it reads the framebuffer through GL); ignored on other backends.
+			// OpenGL only (the readback goes through the framebuffer's resolved color attachment);
+			// ignored on other backends.
 			if (const char* dumpAt = std::getenv("WAFFLE_DUMP_FRAME"); dumpAt && Renderer::GetAPI() == RendererAPI::API::OpenGL)
 			{
 				static int dumpAtFrame = atoi(dumpAt);
 				if (dumpAtFrame >= 0 && (int)m_FrameCount == dumpAtFrame)
 				{
-					m_Framebuffer->Bind();
-					std::vector<unsigned char> pixels(width * height * 4);
-					glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-					m_Framebuffer->Unbind();
-
-					char name[64];
-					snprintf(name, sizeof(name), "frame%u.bmp", m_FrameCount);
-					WriteBMP(name, pixels.data(), width, height);
+					std::vector<unsigned char> pixels = m_Framebuffer->ReadAttachmentRGBA8(0);
+					if (!pixels.empty())
+					{
+						char name[64];
+						snprintf(name, sizeof(name), "frame%u.bmp", m_FrameCount);
+						WriteBMP(name, pixels.data(), width, height);
+					}
 					dumpAtFrame = -1; // once
 				}
 			}

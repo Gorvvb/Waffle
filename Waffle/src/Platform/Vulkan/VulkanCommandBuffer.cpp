@@ -22,7 +22,8 @@ namespace Waffle {
 
 		return shader->GetOrCreatePipeline(vertexArray, topology,
 			ctx->GetActiveColorFormats(), ctx->GetActiveDepthFormat(),
-			(int)m_Desc.Blending, m_Desc.DepthTest, m_Desc.DepthWrite);
+			(int)m_Desc.Blending, m_Desc.DepthTest, m_Desc.DepthWrite,
+			ctx->GetActiveSampleCount(), (int)m_Desc.Culling);
 	}
 
 	static void BindVertexBuffersAtCurrentSlice(VkCommandBuffer cmd, const VulkanVertexArray* va)
@@ -155,9 +156,10 @@ namespace Waffle {
 	{
 		auto* vkfb = dynamic_cast<VulkanFramebuffer*>(target.get());
 		WF_CORE_ASSERT(vkfb, "BindFramebufferAttachment - not a Vulkan framebuffer!");
+		// Attachment-facing accessors return the resolved images when the target is multisampled.
 		VulkanContext::Get()->RegisterTexture(slot,
-			vkfb->GetColorAttachmentView(attachmentIndex),
-			vkfb->GetColorAttachmentSampler(attachmentIndex));
+			vkfb->GetAttachmentView(attachmentIndex),
+			vkfb->GetAttachmentSampler(attachmentIndex));
 	}
 
 	void VulkanCommandBuffer::UpdateUniformBuffer(const Ref<UniformBuffer>& ubo, const void* data, uint64_t size, uint64_t offset)

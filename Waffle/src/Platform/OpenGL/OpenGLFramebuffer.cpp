@@ -3,6 +3,8 @@
 
 #include <glad/glad.h>
 
+#include "Waffle/Renderer/RenderCommand.h"
+
 namespace Waffle {
 
 	namespace Utils {
@@ -109,6 +111,22 @@ namespace Waffle {
 		glDeleteFramebuffers(1, &m_RendererID);
 		glDeleteTextures(static_cast<GLsizei>(m_ColorAttachments.size()), m_ColorAttachments.data());
 		glDeleteTextures(1, &m_DepthAttachment);
+		DeleteResolveTarget();
+	}
+
+	void OpenGLFrameBuffer::DeleteResolveTarget()
+	{
+		if (m_ResolveRendererID)
+		{
+			glDeleteFramebuffers(1, &m_ResolveRendererID);
+			m_ResolveRendererID = 0;
+		}
+		if (!m_ResolveColorAttachments.empty())
+		{
+			glDeleteTextures(static_cast<GLsizei>(m_ResolveColorAttachments.size()), m_ResolveColorAttachments.data());
+			m_ResolveColorAttachments.clear();
+		}
+		m_ResolveDirty = false;
 	}
 
 	void OpenGLFrameBuffer::Invalidate()
@@ -122,6 +140,7 @@ namespace Waffle {
 			m_ColorAttachments.clear();
 			m_DepthAttachment = 0;
 		}
+		DeleteResolveTarget();
 
 		glCreateFramebuffers(1, &m_RendererID);
 		glBindFramebuffer(GL_FRAMEBUFFER, m_RendererID);
@@ -176,15 +195,71 @@ namespace Waffle {
 			glNamedFramebufferDrawBuffer(m_RendererID, GL_NONE);
 		}
 
-		WF_CORE_ASSERT(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE, "Framebuffer is incomplete!");
+		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		if (status != GL_FRAMEBUFFER_COMPLETE)
+		{
+			WF_CORE_ERROR("Framebuffer is incomplete (status 0x{0:X}) - {1}x{2}, {3} sample(s)", status, m_Specification.Width, m_Specification.Height, m_Specification.Samples);
+			// A failed MSAA configuration is the usual cause; retry once single-sampled instead of leaving a dead target bound.
+			if (multisample)
+			{
+				WF_CORE_ERROR("Falling back to 1 sample");
+				m_Specification.Samples = 1;
+				Invalidate();
+				return;
+			}
+		}
+
+		// Single-sample resolve mirror for multisampled targets. Depth is never resolved (nothing samples it afterwards).
+		if (multisample && !m_ColorAttachmentSpecifications.empty())
+		{
+			glCreateFramebuffers(1, &m_ResolveRendererID);
+			glBindFramebuffer(GL_FRAMEBUFFER, m_ResolveRendererID);
+
+			m_ResolveColorAttachments.resize(m_ColorAttachmentSpecifications.size());
+			glCreateTextures(GL_TEXTURE_2D, static_cast<GLsizei>(m_ResolveColorAttachments.size()), m_ResolveColorAttachments.data());
+			for (size_t i = 0; i < m_ResolveColorAttachments.size(); i++)
+			{
+				glBindTexture(GL_TEXTURE_2D, m_ResolveColorAttachments[i]);
+				switch (m_ColorAttachmentSpecifications[i].TextureFormat)
+				{
+				case FramebufferTextureFormat::RGBA8:
+					Utils::AttachColorTexture(m_ResolveColorAttachments[i], 1, GL_RGBA8, GL_RGBA, m_Specification.Width, m_Specification.Height, (int)i);
+					break;
+				case FramebufferTextureFormat::RGBA16F:
+					Utils::AttachColorTexture(m_ResolveColorAttachments[i], 1, GL_RGBA16F, GL_RGBA, m_Specification.Width, m_Specification.Height, (int)i);
+					break;
+				case FramebufferTextureFormat::RED_INTEGER:
+					Utils::AttachColorTexture(m_ResolveColorAttachments[i], 1, GL_R32I, GL_RED_INTEGER, m_Specification.Width, m_Specification.Height, (int)i);
+					break;
+				}
+			}
+
+			if (m_ResolveColorAttachments.size() > 1)
+			{
+				GLenum buffers[4] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3 };
+				glNamedFramebufferDrawBuffers(m_ResolveRendererID, static_cast<GLsizei>(m_ResolveColorAttachments.size()), buffers);
+			}
+
+			if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+				WF_CORE_ERROR("Resolve framebuffer is incomplete - MSAA reads will fall back to stale data");
+		}
 
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		m_ResolveDirty = true;
 	}
 
 	void OpenGLFrameBuffer::Bind()
 	{
 		glBindFramebuffer(GL_FRAMEBUFFER, m_RendererID);
 		glViewport(0, 0, m_Specification.Width, m_Specification.Height);
+
+		// GL_MULTISAMPLE gates multisample rasterization into the attached MSAA textures; it is global state, so toggle it per target.
+		if (IsMultisampled())
+			glEnable(GL_MULTISAMPLE);
+		else
+			glDisable(GL_MULTISAMPLE);
+
+		m_ResolveDirty = true;
 	}
 
 	void OpenGLFrameBuffer::Unbind()
@@ -200,16 +275,61 @@ namespace Waffle {
 		Invalidate();
 	}
 
+	void OpenGLFrameBuffer::SetSampleCount(uint32_t samples)
+	{
+		samples = RenderCommand::ClampSampleCount(samples);
+		if (m_Specification.Samples == samples)
+			return;
+
+		m_Specification.Samples = samples;
+		Invalidate();
+	}
+
+	void OpenGLFrameBuffer::ResolveIfNeeded() const
+	{
+		if (!IsMultisampled() || !m_ResolveDirty || m_ResolveColorAttachments.empty())
+			return;
+
+		// Resolve outside the caller's framebuffer bindings, then restore them - this can run while
+		// another pass is active (post chains bind the resolved attachment as a texture mid-pass).
+		GLint previousReadFBO = 0, previousDrawFBO = 0;
+		glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFBO);
+		glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFBO);
+
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, m_RendererID);
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ResolveRendererID);
+
+		GLint width = (GLint)m_Specification.Width;
+		GLint height = (GLint)m_Specification.Height;
+		for (size_t i = 0; i < m_ResolveColorAttachments.size(); i++)
+		{
+			glReadBuffer(GL_COLOR_ATTACHMENT0 + (GLenum)i);
+			glDrawBuffer(GL_COLOR_ATTACHMENT0 + (GLenum)i);
+			// GL_NEAREST is required for integer attachments; it is also the documented resolve filter.
+			glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		}
+
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, previousReadFBO);
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousDrawFBO);
+		m_ResolveDirty = false;
+	}
+
 	int OpenGLFrameBuffer::ReadPixel(uint32_t attachmentIndex, int x, int y)
 	{
 		// Hard bounds check - the old assert compiled out in release, leaving an unchecked vector index.
 		if (attachmentIndex >= m_ColorAttachments.size())
 			return -1;
 
+		// glReadPixels cannot read a multisampled buffer; resolve first, then read the single-sample mirror.
+		ResolveIfNeeded();
+		if (IsMultisampled() && m_ResolveRendererID == 0)
+			return -1; // resolve target failed to create at Invalidate time - nothing readable
+
 		GLint previousFBO = 0;
 		glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousFBO);
 
-		glBindFramebuffer(GL_READ_FRAMEBUFFER, m_RendererID);
+		GLuint readFBO = IsMultisampled() ? m_ResolveRendererID : m_RendererID;
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, readFBO);
 		glReadBuffer(GL_COLOR_ATTACHMENT0 + attachmentIndex);
 
 		int pixelData = -1;
@@ -231,6 +351,49 @@ namespace Waffle {
 		return pixelData;
 	}
 
+	std::vector<uint8_t> OpenGLFrameBuffer::ReadAttachmentRGBA8(uint32_t attachmentIndex)
+	{
+		if (attachmentIndex >= m_ColorAttachments.size())
+			return {};
+		// Only 8-bit UNORM attachments read as RGBA/UNSIGNED_BYTE.
+		if (m_ColorAttachmentSpecifications[attachmentIndex].TextureFormat != FramebufferTextureFormat::RGBA8)
+		{
+			WF_CORE_WARN("ReadAttachmentRGBA8 only supports RGBA8 attachments");
+			return {};
+		}
+
+		// glReadPixels cannot read a multisampled buffer - resolve first, then read the mirror.
+		ResolveIfNeeded();
+		GLuint readFBO = IsMultisampled() ? m_ResolveRendererID : m_RendererID;
+		if (IsMultisampled() && readFBO == 0)
+			return {};
+
+		GLint previousFBO = 0;
+		glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousFBO);
+
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, readFBO);
+		glReadBuffer(GL_COLOR_ATTACHMENT0 + attachmentIndex);
+
+		std::vector<uint8_t> pixels((size_t)m_Specification.Width * m_Specification.Height * 4);
+		glPixelStorei(GL_PACK_ALIGNMENT, 1);
+		glReadPixels(0, 0, m_Specification.Width, m_Specification.Height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+		glPixelStorei(GL_PACK_ALIGNMENT, 4);
+
+		glReadBuffer(GL_COLOR_ATTACHMENT0);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, previousFBO);
+
+		// GL's readback is bottom-up; flip rows so row 0 is the top of the image.
+		const uint32_t width = m_Specification.Width;
+		const uint32_t height = m_Specification.Height;
+		const size_t rowSize = (size_t)width * 4;
+		std::vector<uint8_t> flipped(pixels.size());
+		for (uint32_t y = 0; y < height; y++)
+		{
+			memcpy(&flipped[(size_t)y * rowSize], &pixels[(size_t)(height - 1 - y) * rowSize], rowSize);
+		}
+		return flipped;
+	}
+
 	void OpenGLFrameBuffer::ClearAttachment(uint32_t attachmentIndex, int value)
 	{
 		if (attachmentIndex >= m_ColorAttachments.size())
@@ -240,6 +403,19 @@ namespace Waffle {
 		if (spec.TextureFormat == FramebufferTextureFormat::RED_INTEGER)
 		{
 			glClearNamedFramebufferiv(m_RendererID, GL_COLOR, (GLint)attachmentIndex, &value);
+		}
+		else if (IsMultisampled())
+		{
+			// glClearTexImage cannot clear multisample textures - clear through the framebuffer instead.
+			// Decode the packed value the same way the single-sample path encodes it.
+			float rgba[4] = {
+				(float)(value & 0xFF) / 255.0f,
+				(float)((value >> 8) & 0xFF) / 255.0f,
+				(float)((value >> 16) & 0xFF) / 255.0f,
+				(float)((value >> 24) & 0xFF) / 255.0f
+			};
+			glClearNamedFramebufferfv(m_RendererID, GL_COLOR, (GLint)attachmentIndex, rgba);
+			m_ResolveDirty = true;
 		}
 		else
 		{

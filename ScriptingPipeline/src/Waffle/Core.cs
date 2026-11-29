@@ -32,6 +32,14 @@ public enum MouseButton : int
     Left = 0, Right = 1, Middle = 2,
 }
 
+/// <summary>Cursor visibility and capture. Locked hides the cursor and captures it to the window (fly-camera controls).</summary>
+public enum CursorMode : int
+{
+    Normal = 0,
+    Hidden = 1,
+    Locked = 2,
+}
+
 /// <summary>Rigidbody motion type (mirrors Box2D).</summary>
 public enum BodyType : int
 {

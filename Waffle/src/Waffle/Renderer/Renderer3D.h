@@ -53,12 +53,24 @@ namespace Waffle {
 	static_assert(offsetof(SceneLightData, Points) == 64 && offsetof(SceneLightData, Spots) == 576, "Lights block array layout changed");
 
 	// Per-draw material parameters (MeshRendererComponent fields, minus the mesh itself).
+	// Metallic/roughness workflow; texture factors multiply the ORM map when present.
 	struct MeshDrawParams
 	{
-		glm::vec4 Color{ 1.0f, 1.0f, 1.0f, 1.0f };
+		glm::vec4 Color{ 1.0f, 1.0f, 1.0f, 1.0f };  // albedo multiplier (sRGB)
 		glm::vec2 TilingFactor{ 1.0f, 1.0f };
-		float Shininess = 32.0f;
-		Ref<Texture2D> Texture = nullptr; // null = plain color
+
+		Ref<Texture2D> AlbedoTexture = nullptr;      // null = plain Color
+		Ref<Texture2D> NormalTexture = nullptr;      // null = geometric normal
+		Ref<Texture2D> ORMTexture = nullptr;         // null = scalar factors only (R=AO, G=roughness, B=metallic)
+		Ref<Texture2D> EmissiveTexture = nullptr;    // null = EmissiveColor alone
+
+		float Metallic = 0.0f;
+		float Roughness = 0.5f;
+		float AOFactor = 1.0f;
+		float NormalScale = 1.0f;
+
+		glm::vec3 EmissiveColor{ 0.0f, 0.0f, 0.0f };
+		float EmissiveStrength = 1.0f;
 	};
 
 	class Renderer3D
@@ -90,6 +102,14 @@ namespace Waffle {
 
 	private:
 		static void StartBatch();
+		// Returns the batch slot serving `texture`, binding it into a free slot when needed
+		// (flushing first when full) - mirrors Renderer2D::FindOrAddTextureSlot.
+		static float FindOrAddTextureSlot(const Ref<Texture2D>& texture);
+		// Uploads and draws the current batch (no-op when nothing was baked).
+		static void Flush();
+		// Flush + fresh batch - called when a mesh would overflow the vertex or texture budget,
+		// so oversized frames split into multiple passes instead of dropping geometry.
+		static void NextBatch();
 	};
 
 }

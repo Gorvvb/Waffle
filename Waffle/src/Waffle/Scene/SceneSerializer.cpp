@@ -319,6 +319,7 @@ namespace Waffle {
 			out << YAML::Key << "BackgroundImagePath" << YAML::Value << GetNormalizedAssetPath(cameraComponent.BackgroundImagePath);
 			out << YAML::Key << "BackgroundTilingFactor" << YAML::Value << cameraComponent.BackgroundTilingFactor;
 			out << YAML::Key << "BackgroundFilterMode" << YAML::Value << static_cast<int>(cameraComponent.BackgroundFilterMode);
+			out << YAML::Key << "MSAASamples" << YAML::Value << cameraComponent.MSAASamples;
 
 			// Per-camera post-processing (was a single global project setting).
 			{
@@ -398,7 +399,20 @@ namespace Waffle {
 			out << YAML::Key << "FilterMode" << YAML::Value << static_cast<int>(meshRendererComponent.FilterMode);
 			out << YAML::Key << "Color" << YAML::Value << meshRendererComponent.Color;
 			out << YAML::Key << "TilingFactor" << YAML::Value << meshRendererComponent.TilingFactor;
-			out << YAML::Key << "Shininess" << YAML::Value << meshRendererComponent.Shininess;
+
+			// PBR material
+			out << YAML::Key << "Metallic" << YAML::Value << meshRendererComponent.Metallic;
+			out << YAML::Key << "Roughness" << YAML::Value << meshRendererComponent.Roughness;
+			out << YAML::Key << "AOFactor" << YAML::Value << meshRendererComponent.AOFactor;
+			if (!meshRendererComponent.NormalTexturePath.empty())
+				out << YAML::Key << "NormalTexturePath" << YAML::Value << GetNormalizedAssetPath(meshRendererComponent.NormalTexturePath);
+			out << YAML::Key << "NormalScale" << YAML::Value << meshRendererComponent.NormalScale;
+			if (!meshRendererComponent.ORMTexturePath.empty())
+				out << YAML::Key << "ORMTexturePath" << YAML::Value << GetNormalizedAssetPath(meshRendererComponent.ORMTexturePath);
+			if (!meshRendererComponent.EmissiveTexturePath.empty())
+				out << YAML::Key << "EmissiveTexturePath" << YAML::Value << GetNormalizedAssetPath(meshRendererComponent.EmissiveTexturePath);
+			out << YAML::Key << "EmissiveColor" << YAML::Value << meshRendererComponent.EmissiveColor;
+			out << YAML::Key << "EmissiveStrength" << YAML::Value << meshRendererComponent.EmissiveStrength;
 
 			out << YAML::EndMap; // MeshRendererComponent
 		}
@@ -1066,6 +1080,21 @@ namespace Waffle {
 
 			if (cameraComponent["PostProcessing"])
 				DeserializePostProcessing(cameraComponent["PostProcessing"], cc.PostProcessing);
+
+			// MSAA samples (1 = off, 2/4/8); snap unknown values onto the nearest valid count.
+			if (cameraComponent["MSAASamples"])
+			{
+				int samples = cameraComponent["MSAASamples"].as<int>(4);
+				switch (samples)
+				{
+				case 2: case 4: case 8:
+					cc.MSAASamples = samples;
+					break;
+				default:
+					cc.MSAASamples = (samples <= 1) ? 1 : 4;
+					break;
+				}
+			}
 		}
 
 		auto spriteRendererComponent = entityNode["SpriteRendererComponent"];
@@ -1150,8 +1179,53 @@ namespace Waffle {
 				mrc.Color = meshRendererComponent["Color"].as<glm::vec4>();
 			if (meshRendererComponent["TilingFactor"])
 				mrc.TilingFactor = meshRendererComponent["TilingFactor"].as<glm::vec2>();
-			if (meshRendererComponent["Shininess"])
-				mrc.Shininess = meshRendererComponent["Shininess"].as<float>();
+
+			// PBR material. Every key is optional so old scenes load with defaults.
+			if (meshRendererComponent["Metallic"])
+				mrc.Metallic = meshRendererComponent["Metallic"].as<float>(0.0f);
+			if (meshRendererComponent["Roughness"])
+			{
+				mrc.Roughness = meshRendererComponent["Roughness"].as<float>(0.5f);
+			}
+			else if (meshRendererComponent["Shininess"])
+			{
+				// Migration: scenes written before PBR carried a Blinn-Phong specular exponent.
+				// sqrt(2 / (s + 2)) converts the exponent to an approximately matching roughness
+				// (the inverse of the Beckmann/GGX equivalence s ≈ 2/r² - 2).
+				float shininess = meshRendererComponent["Shininess"].as<float>(32.0f);
+				mrc.Roughness = glm::clamp(glm::sqrt(2.0f / (glm::max(shininess, 1.0f) + 2.0f)), 0.045f, 1.0f);
+			}
+			if (meshRendererComponent["AOFactor"])
+				mrc.AOFactor = meshRendererComponent["AOFactor"].as<float>(1.0f);
+			if (meshRendererComponent["NormalScale"])
+				mrc.NormalScale = meshRendererComponent["NormalScale"].as<float>(1.0f);
+			if (meshRendererComponent["EmissiveColor"])
+				mrc.EmissiveColor = meshRendererComponent["EmissiveColor"].as<glm::vec3>();
+			if (meshRendererComponent["EmissiveStrength"])
+				mrc.EmissiveStrength = meshRendererComponent["EmissiveStrength"].as<float>(1.0f);
+
+			// Optional maps (created after FilterMode was read above, so it applies here too).
+			if (meshRendererComponent["NormalTexturePath"])
+			{
+				mrc.NormalTexturePath = meshRendererComponent["NormalTexturePath"].as<std::string>();
+				std::filesystem::path resolved = ResolveTexturePath(mrc.NormalTexturePath);
+				if (!resolved.empty() && (std::filesystem::exists(resolved) || VFS::Exists(resolved)))
+					mrc.NormalTexture = Texture2D::Create(resolved.string(), mrc.FilterMode);
+			}
+			if (meshRendererComponent["ORMTexturePath"])
+			{
+				mrc.ORMTexturePath = meshRendererComponent["ORMTexturePath"].as<std::string>();
+				std::filesystem::path resolved = ResolveTexturePath(mrc.ORMTexturePath);
+				if (!resolved.empty() && (std::filesystem::exists(resolved) || VFS::Exists(resolved)))
+					mrc.ORMTexture = Texture2D::Create(resolved.string(), mrc.FilterMode);
+			}
+			if (meshRendererComponent["EmissiveTexturePath"])
+			{
+				mrc.EmissiveTexturePath = meshRendererComponent["EmissiveTexturePath"].as<std::string>();
+				std::filesystem::path resolved = ResolveTexturePath(mrc.EmissiveTexturePath);
+				if (!resolved.empty() && (std::filesystem::exists(resolved) || VFS::Exists(resolved)))
+					mrc.EmissiveTexture = Texture2D::Create(resolved.string(), mrc.FilterMode);
+			}
 		}
 
 		auto lightComponent = entityNode["LightComponent"];

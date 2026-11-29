@@ -6,6 +6,7 @@
 #include "Waffle/Scene/SceneSerializer.h"
 
 #include <glm/glm.hpp>
+#include <cstring>
 #include <unordered_set>
 
 using namespace Waffle;
@@ -41,6 +42,7 @@ namespace {
 		camera.Camera.SetAspectRatio(1.75f);
 		camera.BackgroundColor = glm::vec4(0.25f, 0.5f, 0.75f, 1.0f);
 		camera.BackgroundTilingFactor = glm::vec2(3.0f, 4.0f);
+		camera.MSAASamples = 8;
 
 		auto& rigidbody = entity.AddComponent<Rigidbody2DComponent>();
 		rigidbody.Type = Rigidbody2DComponent::BodyType::Dynamic;
@@ -94,7 +96,12 @@ namespace {
 		mesh.FilterMode = TextureFilter::Linear;
 		mesh.Color = glm::vec4(0.9f, 0.8f, 0.7f, 1.0f);
 		mesh.TilingFactor = glm::vec2(2.0f, 2.0f);
-		mesh.Shininess = 64.0f;
+		mesh.Metallic = 0.35f;
+		mesh.Roughness = 0.62f;
+		mesh.AOFactor = 0.8f;
+		mesh.NormalScale = 1.5f;
+		mesh.EmissiveColor = glm::vec3(0.2f, 0.4f, 0.6f);
+		mesh.EmissiveStrength = 2.0f;
 
 		auto& light = entity.AddComponent<LightComponent>();
 		light.Type = LightComponent::LightType::Spot;
@@ -183,7 +190,12 @@ WTEST(scene_entity_serialization_round_trips_losslessly)
 	// 3D components
 	const auto& mesh = restored.GetComponent<MeshRendererComponent>();
 	EXPECT_TRUE(mesh.MeshPath == "Models/cube.obj", "mesh path must round-trip");
-	EXPECT_NEAR(mesh.Shininess, 64.0, 1e-6);
+	EXPECT_NEAR(mesh.Metallic, 0.35, 1e-6);
+	EXPECT_NEAR(mesh.Roughness, 0.62, 1e-6);
+	EXPECT_NEAR(mesh.AOFactor, 0.8, 1e-6);
+	EXPECT_NEAR(mesh.NormalScale, 1.5, 1e-6);
+	EXPECT_NEAR(mesh.EmissiveColor.b, 0.6, 1e-6);
+	EXPECT_NEAR(mesh.EmissiveStrength, 2.0, 1e-6);
 	const auto& light = restored.GetComponent<LightComponent>();
 	EXPECT_TRUE(light.Type == LightComponent::LightType::Spot, "light type must round-trip");
 	EXPECT_NEAR(light.OuterConeAngleDeg, 40.0, 1e-6);
@@ -195,6 +207,103 @@ WTEST(scene_entity_serialization_round_trips_losslessly)
 	EXPECT_NEAR(box3D.Friction, 0.45, 1e-6);
 	const auto& capsule3D = restored.GetComponent<CapsuleCollider3DComponent>();
 	EXPECT_NEAR(capsule3D.Height, 0.9, 1e-6);
+	const auto& camera = restored.GetComponent<CameraComponent>();
+	EXPECT_TRUE(camera.MSAASamples == 8, "camera MSAA sample count must round-trip");
+}
+
+WTEST(mesh_renderer_old_shininess_migrates_to_roughness)
+{
+	// Scenes written before PBR carried a Blinn-Phong Shininess exponent. Loading them must
+	// convert it to an approximately matching roughness instead of silently defaulting.
+	Ref<Scene> scene = CreateRef<Scene>();
+	Entity entity = scene->CreateEntityWithUUID(UUID(0x0BADC0DE0C0DE001ull), "PBR Migration");
+	entity.AddComponent<MeshRendererComponent>();
+
+	std::string snapshot = SceneSerializer::SerializeEntityToString(entity);
+
+	// Rebuild a pre-PBR snapshot: drop every PBR line, inject the legacy Shininess line.
+	const char* pbrKeys[] = { "Metallic:", "Roughness:", "AOFactor:", "NormalScale:", "EmissiveColor:", "EmissiveStrength:" };
+	std::string legacy;
+	int removedPbrLines = 0;
+	size_t start = 0;
+	while (start < snapshot.size())
+	{
+		size_t end = snapshot.find('\n', start);
+		if (end == std::string::npos)
+			end = snapshot.size();
+		std::string line = snapshot.substr(start, end - start);
+
+		// Keys are indented - compare the trimmed line and keep the original indent for injections.
+		const size_t firstChar = line.find_first_not_of(" \t");
+		std::string indent = (firstChar == std::string::npos) ? "" : line.substr(0, firstChar);
+		std::string trimmed = (firstChar == std::string::npos) ? "" : line.substr(firstChar);
+
+		bool isPbrLine = false;
+		for (const char* key : pbrKeys)
+		{
+			if (trimmed.rfind(key, 0) == 0)
+			{
+				isPbrLine = true;
+				break;
+			}
+		}
+		if (isPbrLine)
+		{
+			removedPbrLines++;
+		}
+		else
+		{
+			legacy += line;
+			legacy += '\n';
+			if (trimmed.rfind("TilingFactor:", 0) == 0)
+				legacy += indent + "Shininess: 64\n";
+		}
+		start = end + 1;
+	}
+	EXPECT_TRUE(removedPbrLines == 6, "all six PBR lines must have been stripped from the snapshot");
+
+	Ref<Scene> target = CreateRef<Scene>();
+	Entity restored = SceneSerializer::RestoreEntityFromSnapshot(target.get(), legacy);
+	EXPECT_TRUE(restored, "restore must succeed");
+	if (restored)
+	{
+		const auto& mesh = restored.GetComponent<MeshRendererComponent>();
+		// sqrt(2 / (64 + 2)) - the Blinn-Phong exponent to roughness conversion.
+		EXPECT_NEAR(mesh.Roughness, glm::sqrt(2.0f / 66.0f), 1e-4);
+		EXPECT_NEAR(mesh.Metallic, 0.0, 1e-6);
+	}
+}
+
+WTEST(camera_msaa_samples_snap_to_valid_counts)
+{
+	// The deserializer snaps unknown/invalid sample counts onto the nearest valid one.
+	Ref<Scene> scene = CreateRef<Scene>();
+	Entity entity = scene->CreateEntityWithUUID(UUID(0x0BADC0DE0CAA000Full), "MSAA");
+	entity.AddComponent<CameraComponent>();
+	entity.GetComponent<CameraComponent>().MSAASamples = 8;
+
+	std::string snapshot = SceneSerializer::SerializeEntityToString(entity);
+	EXPECT_TRUE(snapshot.find("MSAASamples: 8") != std::string::npos, "snapshot must contain the MSAA count");
+
+	// Unsupported counts clamp: 6 -> 4 (nearest supported below), 0 -> off, garbage -> default.
+	auto restoreWith = [&](const char* replacement, int expected)
+	{
+		std::string mutated = snapshot;
+		size_t pos = mutated.find("MSAASamples: 8");
+		EXPECT_TRUE(pos != std::string::npos, "MSAASamples line must exist");
+		mutated.replace(pos, strlen("MSAASamples: 8"), replacement);
+
+		Ref<Scene> target = CreateRef<Scene>();
+		Entity restored = SceneSerializer::RestoreEntityFromSnapshot(target.get(), mutated);
+		EXPECT_TRUE(restored, "restore must succeed");
+		if (restored)
+			EXPECT_TRUE(restored.GetComponent<CameraComponent>().MSAASamples == expected,
+				"MSAASamples must snap to a valid count");
+	};
+
+	restoreWith("MSAASamples: 6", 4);
+	restoreWith("MSAASamples: 0", 1);
+	restoreWith("MSAASamples: -3", 1);
 }
 
 WTEST(scene_restore_replaces_the_existing_entity_in_place)

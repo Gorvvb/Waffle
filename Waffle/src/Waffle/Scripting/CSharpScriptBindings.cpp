@@ -237,6 +237,32 @@ namespace Waffle {
 			*outY = pos.y;
 		}
 
+		void WF_GetMouseDelta(float* outX, float* outY)
+		{
+			// Engine-tracked per-frame movement in raw window pixels - correct for look controls
+			// regardless of viewport scaling, and clean across cursor lock transitions.
+			*outX = CSharpScriptEngine::GetMouseDeltaX();
+			*outY = CSharpScriptEngine::GetMouseDeltaY();
+		}
+
+		void WF_SetCursorMode(int mode)
+		{
+			// 0 normal, 1 hidden, 2 locked (Input::CursorMode).
+			static bool s_ScriptCursorLocked = false;
+			if (mode == (int)CursorMode::Locked)
+			{
+				// Entering lock: the cursor repositions on unlock, so never report that jump as movement.
+				if (!s_ScriptCursorLocked)
+					CSharpScriptEngine::ResetMouseDelta();
+				s_ScriptCursorLocked = true;
+			}
+			else
+			{
+				s_ScriptCursorLocked = false;
+			}
+			Input::SetCursorMode((CursorMode)mode);
+		}
+
 		float WF_GetAxis(const char* axisUtf8)
 		{
 			if (!axisUtf8)
@@ -1515,6 +1541,8 @@ namespace Waffle {
 		fns.IsMouseJustPressed = &WF_IsMouseJustPressed;
 		fns.IsMouseJustReleased = &WF_IsMouseJustReleased;
 		fns.GetMousePosition = &WF_GetMousePosition;
+		fns.GetMouseDelta = &WF_GetMouseDelta;
+		fns.SetCursorMode = &WF_SetCursorMode;
 		fns.GetAxis = &WF_GetAxis;
 
 		// scene management

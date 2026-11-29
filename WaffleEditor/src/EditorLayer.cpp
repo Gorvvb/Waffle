@@ -13,6 +13,9 @@
 #include "Waffle/Renderer/PostProcessing.h"
 #include "Waffle/Renderer/Renderer.h"
 #include "Waffle/Renderer/RendererAPI.h"
+#include "Waffle/Renderer/RenderCommand.h"
+#include "Waffle/Renderer/Renderer2D.h"
+#include "Waffle/Renderer/Renderer3D.h"
 #include <Box2D/include/box2d/box2d.h>
 
 #include <glm/gtc/constants.hpp>
@@ -274,6 +277,18 @@ namespace Waffle {
 			m_ActiveScene->OnViewportResize((uint32_t)m_ViewportSize.x, (uint32_t)m_ViewportSize.y);
 		}
 
+		// Apply the active view's MSAA setting: the primary camera's in play mode, the editor
+		// viewport's in edit mode. Recreation is rare (mode switch / setting change) - same flow as resize.
+		{
+			uint32_t desiredSamples = m_EditorCamera.GetSampleCount();
+			if (m_SceneState == SceneState::Play)
+			{
+				if (Entity primaryCam = m_ActiveScene->GetPrimaryCameraEntity())
+					desiredSamples = (uint32_t)primaryCam.GetComponent<CameraComponent>().MSAASamples;
+			}
+			m_Framebuffer->SetSampleCount(RenderCommand::ClampSampleCount(desiredSamples));
+		}
+
 		// Camera update (editor mode only)
 		if (m_SceneState == SceneState::Edit)
 		{
@@ -300,6 +315,7 @@ namespace Waffle {
 
 		// Clear
 		Renderer2D::ResetStats();
+		Renderer3D::ResetStats();
 
 		glm::vec4 clearColor = { 0.18f, 0.18f, 0.19f, 1.0f };
 		if (Entity primaryCam = m_ActiveScene->GetPrimaryCameraEntity())
@@ -613,6 +629,43 @@ namespace Waffle {
 				ImGui::EndCombo();
 			}
 
+			// Viewport MSAA while the editor camera drives the view; scene cameras override
+			// it with their own Anti-Aliasing setting in play mode.
+			{
+				const char* msaaOptions[] = { "Off", "2x MSAA", "4x MSAA", "8x MSAA" };
+				const int msaaSampleCounts[] = { 1, 2, 4, 8 };
+				uint32_t maxSamples = RenderCommand::GetMaxSampleCount();
+				int supportedOptions = 1;
+				int currentMSAA = 0;
+				for (int i = 3; i >= 0; i--)
+				{
+					if ((uint32_t)msaaSampleCounts[i] <= maxSamples)
+					{
+						supportedOptions = i + 1;
+						break;
+					}
+				}
+				uint32_t editorSamples = m_EditorCamera.GetSampleCount();
+				for (int i = supportedOptions - 1; i >= 0; i--)
+				{
+					if (editorSamples >= (uint32_t)msaaSampleCounts[i])
+					{
+						currentMSAA = i;
+						break;
+					}
+				}
+				if (ImGui::BeginCombo("Viewport Anti-Aliasing", msaaOptions[currentMSAA]))
+				{
+					for (int i = 0; i < supportedOptions; i++)
+					{
+						bool isCurrent = (i == currentMSAA);
+						if (ImGui::Selectable(msaaOptions[i], isCurrent))
+							m_EditorCamera.SetSampleCount((uint32_t)msaaSampleCounts[i]);
+					}
+					ImGui::EndCombo();
+				}
+			}
+
 			auto stats = Renderer2D::GetStats();
 			ImGui::PushStyleColor(ImGuiCol_Text, UI::Theme::TextDim);
 			ImGui::Text("Draw calls   %d", stats.DrawCalls);
@@ -620,6 +673,15 @@ namespace Waffle {
 			ImGui::Text("Culled       %d", stats.CulledQuadCount);
 			ImGui::Text("Vertices     %d", stats.GetTotalVertexCount());
 			ImGui::Text("Indices      %d", stats.GetTotalIndexCount());
+
+			auto stats3D = Renderer3D::GetStats();
+			if (stats3D.MeshCount > 0 || stats3D.CulledMeshCount > 0)
+			{
+				ImGui::Text("3D draws     %u", stats3D.DrawCalls);
+				ImGui::Text("3D meshes    %u", stats3D.MeshCount);
+				if (stats3D.CulledMeshCount > 0)
+					ImGui::Text("3D culled    %u", stats3D.CulledMeshCount);
+			}
 			ImGui::PopStyleColor();
 		}
 		ImGui::End();
@@ -1463,6 +1525,7 @@ namespace Waffle {
 					ImGui::Text("Moving: %s", stem.c_str());
 					ImGui::EndDragDropSource();
 				}
+
 				// Drag target
 				if (ImGui::BeginDragDropTarget())
 				{

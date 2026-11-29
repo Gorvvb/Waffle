@@ -14,6 +14,10 @@ namespace Waffle {
 		std::string m_FilePath;
 		std::string m_Name;
 
+		// Set when a compile stage fails; every later stage short-circuits so the shader ends up
+		// cleanly invalid (IsValid == false) instead of proceeding with empty SPIR-V.
+		bool m_CompileFailed = false;
+
 		std::unordered_map<GLenum, std::vector<uint32_t>> m_VulkanSPIRV;
 		std::unordered_map<GLenum, std::vector<uint32_t>> m_OpenGLSPIRV;
 

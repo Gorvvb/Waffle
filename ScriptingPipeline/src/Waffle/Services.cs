@@ -25,6 +25,22 @@ public static unsafe class Input
         }
     }
 
+    /// <summary>Mouse movement since the previous frame, in window pixels. Engine-tracked per frame,
+    /// so it is stable regardless of viewport scaling and stays clean across cursor lock transitions.</summary>
+    public static Vector2 MouseDelta
+    {
+        get
+        {
+            float x = 0, y = 0;
+            NativeApi.GetMouseDelta(&x, &y);
+            return new Vector2(x, y);
+        }
+    }
+
+    /// <summary>Sets cursor visibility/capture. Locked hides the cursor and captures it for look controls;
+    /// the engine swallows the positional jump that happens when the lock is released.</summary>
+    public static void SetCursorMode(CursorMode mode) => NativeApi.SetCursorMode((int)mode);
+
     /// <summary>Named axis value ("Horizontal", "Vertical"), -1..1.</summary>
     public static float GetAxis(string axis)
     {

@@ -35,5 +35,19 @@ namespace Waffle {
 		{
 			return s_RendererAPI->GetMaxTextureSlots();
 		}
+
+		static uint32_t GetMaxSampleCount()
+		{
+			return s_RendererAPI->GetMaxSampleCount();
+		}
+
+		// Snaps a requested MSAA sample count onto the device: <=1 means off, anything above the device max steps down to the nearest supported power of two.
+		static uint32_t ClampSampleCount(uint32_t requested)
+		{
+			if (requested <= 1)
+				return 1;
+			uint32_t max = s_RendererAPI->GetMaxSampleCount();
+			return (requested < max) ? requested : max;
+		}
 	};
 }

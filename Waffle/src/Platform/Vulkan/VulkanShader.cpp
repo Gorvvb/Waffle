@@ -348,7 +348,9 @@ namespace Waffle {
 		VkFormat depthFormat,
 		int blendMode,
 		bool depthTest,
-		bool depthWrite)
+		bool depthWrite,
+		VkSampleCountFlagBits sampleCount,
+		int cullMode)
 	{
 		auto* ctx = VulkanContext::Get();
 
@@ -376,6 +378,8 @@ namespace Waffle {
 		key.BlendMode    = blendMode;
 		key.DepthTest    = depthTest;
 		key.DepthWrite   = depthWrite;
+		key.CullMode     = cullMode;
+		key.SampleCount  = sampleCount;
 
 		auto it = m_Pipelines.find(key);
 		if (it != m_Pipelines.end())
@@ -428,15 +432,20 @@ namespace Waffle {
 		rasterizer.rasterizerDiscardEnable = VK_FALSE;
 		rasterizer.polygonMode             = VK_POLYGON_MODE_FILL;
 		rasterizer.lineWidth               = 1.0f;
-		rasterizer.cullMode                = VK_CULL_MODE_NONE;
+		switch (cullMode)
+		{
+		case 1:  rasterizer.cullMode = VK_CULL_MODE_BACK_BIT;  break;
+		case 2:  rasterizer.cullMode = VK_CULL_MODE_FRONT_BIT; break;
+		default: rasterizer.cullMode = VK_CULL_MODE_NONE;      break;
+		}
 		rasterizer.frontFace               = VK_FRONT_FACE_COUNTER_CLOCKWISE;
 		rasterizer.depthBiasEnable         = VK_FALSE;
 
-		// Multisampling
+		// Multisampling - must match the render target's attachment sample count (MSAA resolve targets).
 		VkPipelineMultisampleStateCreateInfo multisampling{};
 		multisampling.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
 		multisampling.sampleShadingEnable  = VK_FALSE;
-		multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+		multisampling.rasterizationSamples = sampleCount;
 
 		// Depth / stencil
 		VkPipelineDepthStencilStateCreateInfo depthStencil{};
@@ -634,8 +643,12 @@ namespace Waffle {
 				m_FilePath.c_str(), options);
 			if (module.GetCompilationStatus() != shaderc_compilation_status_success)
 			{
-				WF_CORE_ERROR(module.GetErrorMessage());
+				WF_CORE_ERROR("Vulkan SPIR-V compile failed for '{0}':\n{1}", m_FilePath, module.GetErrorMessage());
 				WF_CORE_ASSERT(false, "Vulkan SPIR-V compilation failed!");
+				// Don't store empty SPIR-V or poison the disk cache - CreateShaderModules and the
+				// pipeline paths short-circuit off the missing module (IsValid == false).
+				m_SPIRV.erase(stage);
+				return;
 			}
 			m_SPIRV[stage] = std::vector<uint32_t>(module.cbegin(), module.cend());
 
@@ -870,6 +883,8 @@ namespace Waffle {
 			&& BlendMode == o.BlendMode
 			&& DepthTest == o.DepthTest
 			&& DepthWrite == o.DepthWrite
+			&& CullMode == o.CullMode
+			&& SampleCount == o.SampleCount
 			&& EqualBindings(Bindings, o.Bindings)
 			&& EqualAttributes(Attributes, o.Attributes);
 	}
@@ -880,7 +895,9 @@ namespace Waffle {
 			^ (std::hash<int>{}((int)k.DepthFormat) << 2)
 			^ (std::hash<int>{}(k.BlendMode) << 4)
 			^ (std::hash<int>{}((int)k.DepthTest) << 6)
-			^ (std::hash<int>{}((int)k.DepthWrite) << 8);
+			^ (std::hash<int>{}((int)k.DepthWrite) << 8)
+			^ (std::hash<int>{}((int)k.SampleCount) << 10)
+			^ (std::hash<int>{}(k.CullMode) << 12);
 
 		for (auto f : k.ColorFormats)
 			seed ^= std::hash<int>{}((int)f) << 1;

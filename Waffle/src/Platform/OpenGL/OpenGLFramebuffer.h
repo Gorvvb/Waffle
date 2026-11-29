@@ -15,6 +15,18 @@ namespace Waffle {
 
 		std::vector<uint32_t> m_ColorAttachments;
 		uint32_t m_DepthAttachment = 0;
+
+		// MSAA resolve: single-sample mirror of the color attachments (no depth). Every consumer
+		// (ImGui display, ReadPixel, post-processing input) reads resolved data, never the raw MSAA attachment.
+		uint32_t m_ResolveRendererID = 0;
+		std::vector<uint32_t> m_ResolveColorAttachments;
+		mutable bool m_ResolveDirty = false;
+
+		// Private helper doubles as the Framebuffer interface override (virtuals may be private).
+		virtual bool IsMultisampled() const override { return m_Specification.Samples > 1; }
+		// Blits the multisampled color attachments into the single-sample mirror if their content changed since the last resolve.
+		void ResolveIfNeeded() const;
+		void DeleteResolveTarget();
 	public:
 		OpenGLFrameBuffer(const FramebufferSpecification& spec);
 		virtual ~OpenGLFrameBuffer() override;
@@ -29,7 +41,11 @@ namespace Waffle {
 		virtual void Unbind() override;
 
 		virtual void Resize(uint32_t width, uint32_t height) override;
+		virtual void SetSampleCount(uint32_t samples) override;
+		virtual uint32_t GetSampleCount() const override { return m_Specification.Samples; }
+
 		virtual int ReadPixel(uint32_t attachmentIndex, int x, int y) override;
+		virtual std::vector<uint8_t> ReadAttachmentRGBA8(uint32_t attachmentIndex = 0) override;
 
 		virtual void ClearAttachment(uint32_t attachmentIndex, int value) override;
 
@@ -37,13 +53,17 @@ namespace Waffle {
 		{
 			if (index >= m_ColorAttachments.size())
 				return nullptr;
-			return (void*)(uintptr_t)m_ColorAttachments[index];
+			ResolveIfNeeded();
+			return (void*)(uintptr_t)(IsMultisampled() ? m_ResolveColorAttachments[index] : m_ColorAttachments[index]);
 		}
 
-		// Raw GL texture name of a color attachment - Platform/OpenGL use only (e.g. sampling in post-processing).
+		// Raw GL texture name of a color attachment (resolved data when multisampled) - Platform/OpenGL use only (e.g. sampling in post-processing).
 		uint32_t GetColorAttachmentGLHandle(uint32_t index = 0) const
 		{
-			return (index < m_ColorAttachments.size()) ? m_ColorAttachments[index] : 0;
+			if (index >= m_ColorAttachments.size())
+				return 0;
+			ResolveIfNeeded();
+			return IsMultisampled() ? m_ResolveColorAttachments[index] : m_ColorAttachments[index];
 		}
 
 		virtual const FramebufferSpecification& GetSpecification() const override { return m_Specification; }

@@ -14,6 +14,9 @@ namespace Waffle {
 	private:
 		float m_FOV = 45.0f, m_AspectRatio = 1.778f, m_NearClip = 0.1f, m_FarClip = 1000.0f;
 
+		// MSAA samples for the viewport render target while the editor camera is driving it (1 = off, 2/4/8).
+		uint32_t m_SampleCount = 4;
+
 		glm::mat4 m_ViewMatrix;
 		glm::vec3 m_Position = { 0.0f, 0.0f, -10.0f };
 		glm::vec3 m_FocalPoint = { 0.0f, 0.0f, 0.0f };
@@ -62,6 +65,10 @@ namespace Waffle {
 
 		float GetPitch() const { return m_Pitch; }
 		float GetYaw() const { return m_Yaw; }
+
+		// Viewport MSAA while the editor camera is the active view (edit mode).
+		uint32_t GetSampleCount() const { return m_SampleCount; }
+		void SetSampleCount(uint32_t samples) { m_SampleCount = samples; }
 	private:
 		void UpdateProjection();
 		void UpdateView();

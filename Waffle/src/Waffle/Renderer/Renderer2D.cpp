@@ -718,6 +718,8 @@ namespace Waffle {
 		s_Data.LineVertexBufferPtr = s_Data.LineVertexBufferBase;
 
 		s_Data.TextureSlotIndex = 1;
+		s_Data.LastSlotTexture = nullptr; // the pool reset - a cached index would point at nothing
+		s_Data.LastSlotIndex = 0;
 		s_Data.Commands.clear();
 	}
 

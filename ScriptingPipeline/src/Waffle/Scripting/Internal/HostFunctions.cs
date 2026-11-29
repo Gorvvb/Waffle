@@ -134,6 +134,10 @@ internal unsafe struct HostFunctions
     public IntPtr SetBodyType3D;
     public IntPtr GetBodyType3D;
     public IntPtr Raycast3D;
+
+    // Mouse / cursor (append-only ABI: never reorder or remove - only add)
+    public IntPtr GetMouseDelta;
+    public IntPtr SetCursorMode;
 }
 
 /// <summary>Mirror of CSharpScriptHost::ScriptFieldKind.</summary>

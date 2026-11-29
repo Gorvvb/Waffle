@@ -2,6 +2,7 @@
 
 #include "Waffle/Scene/Components.h"
 #include "Waffle/Scene/SceneSerializer.h"
+#include "Waffle/Renderer/RenderCommand.h"
 #include "../UndoManager.h"
 #include "Waffle/Utils/PlatformUtils.h"
 
@@ -768,6 +769,39 @@ namespace Waffle {
 				UI::DrawColorEdit3("Color Tint", pp.ColorGradingTint);
 			}
 			UI::EndPropertyGrid();
+
+			ImGui::SeparatorText("Anti-Aliasing");
+			ImGui::TextDisabled("MSAA smooths geometry edges when this camera renders");
+			UI::BeginPropertyGrid();
+			{
+				const char* msaaOptions[] = { "Off", "2x MSAA", "4x MSAA", "8x MSAA" };
+				const int msaaSampleCounts[] = { 1, 2, 4, 8 };
+				int currentMSAA = 0;
+				for (int i = 3; i >= 0; i--)
+				{
+					if (component.MSAASamples <= msaaSampleCounts[i])
+					{
+						currentMSAA = i;
+						break;
+					}
+				}
+
+				// Snap to what the device actually supports so the label never promises an unsupported count.
+				uint32_t maxSamples = RenderCommand::GetMaxSampleCount();
+				int supportedOptions = 1;
+				for (int i = 3; i >= 0; i--)
+				{
+					if ((uint32_t)msaaSampleCounts[i] <= maxSamples)
+					{
+						supportedOptions = i + 1;
+						break;
+					}
+				}
+
+				if (UI::PropertyDropdown("Anti-Aliasing", msaaOptions, supportedOptions, &currentMSAA))
+					component.MSAASamples = msaaSampleCounts[currentMSAA];
+			}
+			UI::EndPropertyGrid();
 		});
 
 		DrawComponent<ScriptComponent>("Script", entity, [entity](auto& component)
@@ -1504,8 +1538,6 @@ namespace Waffle {
 
 		DrawComponent<MeshRendererComponent>("Mesh Renderer (3D)", entity, [](auto& component)
 		{
-			ImGui::ColorEdit4("Color", glm::value_ptr(component.Color));
-
 			// Mesh preview / drop target: drop an .obj from the Content Browser (or an image for albedo).
 			if (component.MeshHandle && component.MeshHandle->IsValid())
 			{
@@ -1546,10 +1578,67 @@ namespace Waffle {
 				ImGui::EndDragDropTarget();
 			}
 
-			if (component.Texture)
-				ImGui::Text("Texture: %s", component.TexturePath.c_str());
-			else
-				ImGui::TextDisabled("No Texture");
+			// Material map picker: thumbnail / content-browser drop / file dialog / clear.
+			// Same pattern as the UIButton texture picker; textures get the component's filter mode.
+			auto mapPicker = [&component](const char* name, Ref<Texture2D>& texture, std::string& path)
+			{
+				ImGui::PushID(name);
+				ImGui::TextUnformatted(name);
+				if (texture)
+					ImGui::ImageButton("##MapTex", (ImTextureID)texture->GetImGuiTextureId(), { 48, 48 }, { 0, 1 }, { 1, 0 });
+				else
+					ImGui::Button("No Texture", { 48, 48 });
+				if (ImGui::BeginDragDropTarget())
+				{
+					if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM"))
+					{
+						const PathChar* wpath = (const PathChar*)payload->Data;
+						std::filesystem::path p = std::filesystem::path(g_AssetPath) / wpath;
+						texture = Texture2D::Create(p.string(), component.FilterMode);
+						path = GetNormalizedAssetPath(p.string());
+					}
+					ImGui::EndDragDropTarget();
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Browse"))
+				{
+					std::string filepath = FileDialogs::OpenFile("Texture Files (*.png *.jpg *.jpeg)\0*.png;*.jpg;*.jpeg\0All Files (*.*)\0*.*\0");
+					if (!filepath.empty())
+					{
+						texture = Texture2D::Create(filepath, component.FilterMode);
+						path = GetNormalizedAssetPath(filepath);
+					}
+				}
+				if (texture)
+				{
+					ImGui::SameLine();
+					if (ImGui::Button("Clear"))
+					{
+						texture = nullptr;
+						path.clear();
+					}
+				}
+				ImGui::PopID();
+			};
+
+			ImGui::TextDisabled("Albedo texture + color (multiplied together)");
+			mapPicker("Albedo", component.Texture, component.TexturePath);
+
+			ImGui::SeparatorText("PBR Material");
+			ImGui::TextDisabled("Metallic/roughness workflow; an ORM map multiplies the factors");
+			mapPicker("Normal Map", component.NormalTexture, component.NormalTexturePath);
+			mapPicker("ORM Map", component.ORMTexture, component.ORMTexturePath);
+			mapPicker("Emissive Map", component.EmissiveTexture, component.EmissiveTexturePath);
+
+			UI::BeginPropertyGrid();
+			UI::DrawColorEdit4("Albedo Color", component.Color);
+			UI::PropertyFloat("Metallic", component.Metallic, 0.01f, 0.0f, 1.0f);
+			UI::PropertyFloat("Roughness", component.Roughness, 0.01f, 0.0f, 1.0f);
+			UI::PropertyFloat("AO", component.AOFactor, 0.01f, 0.0f, 1.0f);
+			UI::PropertyFloat("Normal Scale", component.NormalScale, 0.05f, 0.0f, 4.0f);
+			UI::DrawColorEdit3("Emissive Color", component.EmissiveColor);
+			UI::PropertyFloat("Emissive Strength", component.EmissiveStrength, 0.1f, 0.0f, 16.0f);
+			UI::EndPropertyGrid();
 
 			UI::BeginPropertyGrid();
 			const char* filterModeStrings[] = { "Nearest", "Linear" };
@@ -1557,12 +1646,18 @@ namespace Waffle {
 			if (UI::PropertyDropdown("Filter Mode", filterModeStrings, 2, &currentFilter))
 			{
 				component.FilterMode = (TextureFilter)currentFilter;
+				// Recreate every assigned map so the new filtering applies to all of them.
 				if (component.Texture)
 					component.Texture = Texture2D::Create(component.Texture->GetPath(), component.FilterMode);
+				if (component.NormalTexture)
+					component.NormalTexture = Texture2D::Create(component.NormalTexture->GetPath(), component.FilterMode);
+				if (component.ORMTexture)
+					component.ORMTexture = Texture2D::Create(component.ORMTexture->GetPath(), component.FilterMode);
+				if (component.EmissiveTexture)
+					component.EmissiveTexture = Texture2D::Create(component.EmissiveTexture->GetPath(), component.FilterMode);
 			}
 			UI::PropertyFloat("Tiling X", component.TilingFactor.x, 0.1f);
 			UI::PropertyFloat("Tiling Y", component.TilingFactor.y, 0.1f);
-			UI::PropertyFloat("Shininess", component.Shininess, 1.0f, 1.0f, 256.0f);
 			UI::EndPropertyGrid();
 		});
 

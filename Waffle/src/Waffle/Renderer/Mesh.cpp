@@ -45,6 +45,73 @@ namespace Waffle {
 		}
 	}
 
+	// Tangent space per Lengyel ("Computing Tangent Space for Basic Meshes"): accumulate the
+	// tangent that maps world-space to +U per triangle, orthonormalize against the normal, and
+	// derive the bitangent handedness from the UV mapping (sign of cross(N, T) vs the UV-derived
+	// bitangent). Degenerate UV triangles are skipped; vertices without a usable tangent fall
+	// back to any vector orthogonal to the normal so the frame stays valid.
+	static void ComputeTangents(std::vector<Mesh::Vertex>& vertices, const std::vector<uint32_t>& indices)
+	{
+		std::vector<glm::vec3> tangents(vertices.size(), glm::vec3(0.0f));
+		std::vector<float> handedness(vertices.size(), 0.0f);
+
+		for (size_t i = 0; i + 2 < indices.size(); i += 3)
+		{
+			Mesh::Vertex& a = vertices[indices[i + 0]];
+			Mesh::Vertex& b = vertices[indices[i + 1]];
+			Mesh::Vertex& c = vertices[indices[i + 2]];
+
+			glm::vec3 edge1 = b.Position - a.Position;
+			glm::vec3 edge2 = c.Position - a.Position;
+			glm::vec2 duv1 = b.TexCoord - a.TexCoord;
+			glm::vec2 duv2 = c.TexCoord - a.TexCoord;
+
+			float determinant = duv1.x * duv2.y - duv2.x * duv1.y;
+			if (glm::abs(determinant) < 1e-10f)
+				continue; // zero-area UV triangle - no meaningful frame
+
+			// Tangent (+U direction) and bitangent (+V direction) from the position/UV derivatives.
+			glm::vec3 tangent = glm::vec3(edge1 * duv2.y - edge2 * duv1.y) / determinant;
+			glm::vec3 uvBitangent = glm::vec3(edge2 * duv1.x - edge1 * duv2.x) / determinant;
+			tangents[indices[i + 0]] += tangent;
+			tangents[indices[i + 1]] += tangent;
+			tangents[indices[i + 2]] += tangent;
+
+			for (int corner = 0; corner < 3; corner++)
+			{
+				uint32_t index = indices[i + corner];
+				const Mesh::Vertex& vertex = vertices[index];
+				glm::vec3 geometricBitangent = glm::cross(vertex.Normal, tangent);
+				handedness[index] += glm::dot(geometricBitangent, uvBitangent) >= 0.0f ? 1.0f : -1.0f;
+			}
+		}
+
+		for (size_t i = 0; i < vertices.size(); i++)
+		{
+			Mesh::Vertex& vertex = vertices[i];
+			glm::vec3 normal = vertex.Normal;
+			glm::vec3 t = tangents[i];
+
+			// Gram-Schmidt: make the tangent perpendicular to the normal.
+			t -= normal * glm::dot(normal, t);
+			float lengthSq = glm::dot(t, t);
+			if (lengthSq > 1e-10f)
+			{
+				t /= glm::sqrt(lengthSq);
+			}
+			else
+			{
+				// Degenerate UVs: any vector orthogonal to the normal keeps the frame usable.
+				t = glm::abs(normal.y) < 0.99f
+					? glm::cross(normal, glm::vec3(0, 1, 0))
+					: glm::cross(normal, glm::vec3(1, 0, 0));
+			}
+
+			float w = (handedness[i] < 0.0f) ? -1.0f : 1.0f;
+			vertex.Tangent = glm::vec4(t, w);
+		}
+	}
+
 	Ref<Mesh> Mesh::Create(const std::string& path)
 	{
 		Ref<Mesh> mesh = Ref<Mesh>(new Mesh());
@@ -120,6 +187,8 @@ namespace Waffle {
 
 		if (!hasNormals)
 			ComputeSmoothNormals(mesh->m_Vertices, mesh->m_Indices);
+
+		ComputeTangents(mesh->m_Vertices, mesh->m_Indices);
 
 		mesh->RecomputeBounds();
 
@@ -305,6 +374,8 @@ namespace Waffle {
 			mesh->m_Path = "Primitive:Plane";
 			break;
 		}
+
+		ComputeTangents(mesh->m_Vertices, mesh->m_Indices);
 
 		mesh->RecomputeBounds();
 		return mesh;

@@ -171,6 +171,10 @@ namespace Waffle {
 		// Post-processing for this camera (bloom, vignette, tonemap, grading); was one global setting.
 		PostProcessingSettings PostProcessing;
 
+		// MSAA samples for this camera's render target (1 = off, 2/4/8). Clamped to the
+		// device maximum when applied; 4x is a good default quality/cost balance.
+		int MSAASamples = 4;
+
 		CameraComponent() = default;
 		CameraComponent(const CameraComponent&) = default;
 	};
@@ -182,13 +186,32 @@ namespace Waffle {
 		std::string MeshPath;                 // asset-relative .obj path; empty = no mesh
 		Ref<Mesh> MeshHandle;                 // lazily loaded from MeshPath (runtime + editor draw)
 
+		// Albedo (kept names - C# scripts bind Color, and old scenes carry these keys)
 		std::string TexturePath;              // optional albedo texture
 		Ref<Texture2D> Texture;
 		TextureFilter FilterMode = TextureFilter::Linear;
+		glm::vec4 Color{ 1.0f, 1.0f, 1.0f, 1.0f }; // multiplies the albedo texture (sRGB)
 
-		glm::vec4 Color{ 1.0f, 1.0f, 1.0f, 1.0f };
+		// PBR (metallic/roughness workflow). Factors multiply the ORM texture when one is assigned
+		// (glTF convention: R = ambient occlusion, G = roughness, B = metallic).
+		float Metallic = 0.0f;                // 0 = dielectric, 1 = metal
+		float Roughness = 0.5f;               // 0 = mirror, 1 = fully rough
+		float AOFactor = 1.0f;                // ambient occlusion multiplier
+
+		// Optional maps (all lazily loaded, like the albedo texture)
+		std::string NormalTexturePath;        // tangent-space normal map
+		Ref<Texture2D> NormalTexture;
+		float NormalScale = 1.0f;
+
+		std::string ORMTexturePath;           // packed occlusion / roughness / metallic
+		Ref<Texture2D> ORMTexture;
+
+		std::string EmissiveTexturePath;      // emissive color map (sRGB)
+		Ref<Texture2D> EmissiveTexture;
+		glm::vec3 EmissiveColor{ 0.0f, 0.0f, 0.0f };
+		float EmissiveStrength = 1.0f;
+
 		glm::vec2 TilingFactor = { 1.0f, 1.0f };
-		float Shininess = 32.0f;              // Blinn-Phong specular exponent
 
 		MeshRendererComponent() = default;
 		MeshRendererComponent(const MeshRendererComponent&) = default;

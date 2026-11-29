@@ -140,13 +140,16 @@ namespace Waffle {
 		VkClearColorValue GetClearColor() const { return m_ClearColor; }
 		void              SetClearColor(VkClearColorValue c) { m_ClearColor = c; }
 
-		void SetActiveRenderingFormats(const std::vector<VkFormat>& colorFormats, VkFormat depthFormat)
+		void SetActiveRenderingFormats(const std::vector<VkFormat>& colorFormats, VkFormat depthFormat, VkSampleCountFlagBits sampleCount = VK_SAMPLE_COUNT_1_BIT)
 		{
 			m_ActiveColorFormats = colorFormats;
 			m_ActiveDepthFormat = depthFormat;
+			m_ActiveSampleCount = sampleCount;
 		}
 		const std::vector<VkFormat>& GetActiveColorFormats() const { return m_ActiveColorFormats; }
 		VkFormat GetActiveDepthFormat() const { return m_ActiveDepthFormat; }
+		// Sample count the active render target was created with - pipelines must match it (rasterizationSamples).
+		VkSampleCountFlagBits GetActiveSampleCount() const { return m_ActiveSampleCount; }
 
 		uint32_t       FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags props) const;
 		VkCommandBuffer BeginSingleTimeCommands() const;
@@ -270,6 +273,7 @@ namespace Waffle {
 
 		std::vector<VkFormat> m_ActiveColorFormats;
 		VkFormat              m_ActiveDepthFormat = VK_FORMAT_UNDEFINED;
+		VkSampleCountFlagBits m_ActiveSampleCount = VK_SAMPLE_COUNT_1_BIT;
 
 		static VulkanContext* s_Instance;
 	};

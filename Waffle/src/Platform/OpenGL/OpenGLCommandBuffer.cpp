@@ -37,6 +37,22 @@ namespace Waffle {
 		{
 			glDisable(GL_DEPTH_TEST);
 		}
+
+		switch (m_Desc.Culling)
+		{
+		case CullMode::Back:
+			glEnable(GL_CULL_FACE);
+			glCullFace(GL_BACK);
+			break;
+		case CullMode::Front:
+			glEnable(GL_CULL_FACE);
+			glCullFace(GL_FRONT);
+			break;
+		case CullMode::None:
+		default:
+			glDisable(GL_CULL_FACE);
+			break;
+		}
 	}
 
 	// OpenGLCommandBuffer

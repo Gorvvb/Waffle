@@ -20,16 +20,27 @@ namespace Waffle {
 				Additive,  // GL_ONE / GL_ONE (bloom upsample)
 			};
 
+			// Face culling. None is the engine default: 3D meshes are treated as double-sided
+			// (the shader flips normals on back faces), and OBJ winding is not normalized on import.
+			enum class CullMode
+			{
+				None,
+				Back,   // cull counter-clockwise-facing back faces
+				Front,
+			};
+
 			Ref<Shader> Shader;
 			Topology    Topology   = Topology::Triangles;
 			BlendMode   Blending   = BlendMode::SrcAlpha;
 			bool        DepthTest  = true;
 			bool        DepthWrite = true;
+			CullMode    Culling    = CullMode::None;
 		};
 
 		static Ref<GraphicsPipeline> Create(const Desc& desc);
 
 		using BlendMode = Desc::BlendMode;
+		using CullMode  = Desc::CullMode;
 
 		virtual ~GraphicsPipeline() = default;
 

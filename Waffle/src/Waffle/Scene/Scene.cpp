@@ -1426,14 +1426,30 @@ namespace Waffle {
 				meshComp.MeshHandle = Mesh::Create(meshComp.MeshPath);
 			if (!meshComp.MeshHandle || !meshComp.MeshHandle->IsValid())
 				continue;
+
+			// Lazy-load the material maps (missing files degrade to the 1x1 white fallback, like the albedo texture).
 			if (!meshComp.Texture && !meshComp.TexturePath.empty())
 				meshComp.Texture = Texture2D::Create(meshComp.TexturePath, meshComp.FilterMode);
+			if (!meshComp.NormalTexture && !meshComp.NormalTexturePath.empty())
+				meshComp.NormalTexture = Texture2D::Create(meshComp.NormalTexturePath, meshComp.FilterMode);
+			if (!meshComp.ORMTexture && !meshComp.ORMTexturePath.empty())
+				meshComp.ORMTexture = Texture2D::Create(meshComp.ORMTexturePath, meshComp.FilterMode);
+			if (!meshComp.EmissiveTexture && !meshComp.EmissiveTexturePath.empty())
+				meshComp.EmissiveTexture = Texture2D::Create(meshComp.EmissiveTexturePath, meshComp.FilterMode);
 
 			MeshDrawParams params;
 			params.Color = meshComp.Color;
 			params.TilingFactor = meshComp.TilingFactor;
-			params.Shininess = meshComp.Shininess;
-			params.Texture = meshComp.Texture;
+			params.AlbedoTexture = meshComp.Texture;
+			params.NormalTexture = meshComp.NormalTexture;
+			params.ORMTexture = meshComp.ORMTexture;
+			params.EmissiveTexture = meshComp.EmissiveTexture;
+			params.Metallic = meshComp.Metallic;
+			params.Roughness = meshComp.Roughness;
+			params.AOFactor = meshComp.AOFactor;
+			params.NormalScale = meshComp.NormalScale;
+			params.EmissiveColor = meshComp.EmissiveColor;
+			params.EmissiveStrength = meshComp.EmissiveStrength;
 
 			glm::mat4 worldTransform = GetWorldTransform(Entity{ e, this });
 			Renderer3D::DrawMesh(worldTransform, meshComp.MeshHandle, params, (int)(uint32_t)(entt::entity)e);

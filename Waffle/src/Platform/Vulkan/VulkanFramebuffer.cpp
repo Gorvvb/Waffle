@@ -3,6 +3,8 @@
 #include "VulkanContext.h"
 #include "VulkanUtils.h"
 
+#include "Waffle/Renderer/RenderCommand.h"
+
 #include "backends/imgui_impl_vulkan.h"
 
 namespace Waffle {
@@ -22,6 +24,11 @@ namespace Waffle {
 		case FramebufferTextureFormat::DEPTH24STENCIL8:  return VK_FORMAT_D24_UNORM_S8_UINT;
 		default: WF_CORE_ASSERT(false); return VK_FORMAT_UNDEFINED;
 		}
+	}
+
+	static bool IsIntegerFormat(VkFormat fmt)
+	{
+		return fmt == VK_FORMAT_R32_SINT;
 	}
 
 	VulkanFramebuffer::VulkanFramebuffer(const FramebufferSpecification& spec)
@@ -51,6 +58,16 @@ namespace Waffle {
 	{
 		CleanupAttachments();
 
+		// Clamp to what the device supports for our attachment mix (color + integer picking + depth).
+		uint32_t requested = RenderCommand::ClampSampleCount(m_Specification.Samples);
+		if (requested != m_Specification.Samples)
+		{
+			WF_CORE_WARN("Framebuffer sample count {0} unsupported by device - clamping to {1}", m_Specification.Samples, requested);
+			m_Specification.Samples = requested;
+		}
+		m_SampleCount = (VkSampleCountFlagBits)m_Specification.Samples;
+		bool multisampled = IsMultisampled();
+
 		auto* ctx = VulkanContext::Get();
 		VkDevice dev = ctx->GetDevice();
 		uint32_t w = m_Specification.Width;
@@ -67,52 +84,100 @@ namespace Waffle {
 		// Track actual layout so Bind() never transitions from the wrong source layout.
 		m_ColorCurrentLayouts.resize(numColor, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
+		if (multisampled)
+		{
+			m_ResolveImages.resize(numColor);
+			m_ResolveAllocations.resize(numColor);
+			m_ResolveImageViews.resize(numColor);
+			m_ResolveSamplers.resize(numColor, VK_NULL_HANDLE);
+			m_ResolveCurrentLayouts.resize(numColor, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		}
+		else
+		{
+			m_ResolveImages.clear();
+			m_ResolveAllocations.clear();
+			m_ResolveImageViews.clear();
+			m_ResolveSamplers.clear();
+			m_ResolveCurrentLayouts.clear();
+		}
+
+		VkSamplerCreateInfo samplerInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+			.magFilter = VK_FILTER_LINEAR,
+			.minFilter = VK_FILTER_LINEAR,
+			.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+			.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+			.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+			.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+			.anisotropyEnable = VK_FALSE,
+			.maxAnisotropy = 1.0f,
+			.compareEnable = VK_FALSE,
+			.compareOp = VK_COMPARE_OP_ALWAYS,
+			.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+			.unnormalizedCoordinates = VK_FALSE
+		};
+
 		for (size_t i = 0; i < numColor; i++)
 		{
 			VkFormat fmt = WaffleFormatToVulkan(m_ColorAttachmentSpecs[i].TextureFormat);
 			m_ColorFormats[i] = fmt;
-			CreateAttachment(w, h, fmt,
-				VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-				VK_IMAGE_USAGE_SAMPLED_BIT |
-				VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-				VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-				m_ColorImages[i], m_ColorAllocations[i], m_ColorImageViews[i]);
 
-			// Transition to shader-read layout as initial state.
-			VkCommandBuffer cmd = ctx->BeginSingleTimeCommands();
-			VulkanUtils::TransitionImageLayout(cmd, m_ColorImages[i],
-				VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-				0, VK_ACCESS_2_SHADER_READ_BIT,
-				VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
-			ctx->EndSingleTimeCommands(cmd);
-
-			m_ColorCurrentLayouts[i] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-			VkSamplerCreateInfo samplerInfo
+			if (multisampled)
 			{
-				.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-				.magFilter = VK_FILTER_LINEAR,
-				.minFilter = VK_FILTER_LINEAR,
-				.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
-				.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-				.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-				.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-				.anisotropyEnable = VK_FALSE,
-				.maxAnisotropy = 1.0f,
-				.compareEnable = VK_FALSE,
-				.compareOp = VK_COMPARE_OP_ALWAYS,
-				.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
-				.unnormalizedCoordinates = VK_FALSE
-			};
-			vkCreateSampler(dev, &samplerInfo, nullptr, &m_ColorSamplers[i]);
+				// MSAA storage: rendered into, resolved at end-of-pass, never sampled or transferred.
+				CreateAttachment(w, h, fmt,
+					VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+					m_ColorImages[i], m_ColorAllocations[i], m_ColorImageViews[i], m_SampleCount);
+				m_ColorCurrentLayouts[i] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+				// Resolve target: what every consumer samples (ImGui, post chains, ReadPixel).
+				CreateAttachment(w, h, fmt,
+					VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+					VK_IMAGE_USAGE_SAMPLED_BIT |
+					VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+					VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+					m_ResolveImages[i], m_ResolveAllocations[i], m_ResolveImageViews[i], VK_SAMPLE_COUNT_1_BIT);
+				vkCreateSampler(dev, &samplerInfo, nullptr, &m_ResolveSamplers[i]);
+
+				VkCommandBuffer cmd = ctx->BeginSingleTimeCommands();
+				VulkanUtils::TransitionImageLayout(cmd, m_ResolveImages[i],
+					VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+					0, VK_ACCESS_2_SHADER_READ_BIT,
+					VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+				ctx->EndSingleTimeCommands(cmd);
+				m_ResolveCurrentLayouts[i] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			}
+			else
+			{
+				CreateAttachment(w, h, fmt,
+					VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+					VK_IMAGE_USAGE_SAMPLED_BIT |
+					VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+					VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+					m_ColorImages[i], m_ColorAllocations[i], m_ColorImageViews[i], VK_SAMPLE_COUNT_1_BIT);
+
+				// Transition to shader-read layout as initial state.
+				VkCommandBuffer cmd = ctx->BeginSingleTimeCommands();
+				VulkanUtils::TransitionImageLayout(cmd, m_ColorImages[i],
+					VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+					0, VK_ACCESS_2_SHADER_READ_BIT,
+					VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+				ctx->EndSingleTimeCommands(cmd);
+
+				m_ColorCurrentLayouts[i] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+				vkCreateSampler(dev, &samplerInfo, nullptr, &m_ColorSamplers[i]);
+			}
 		}
 
 		if (m_DepthAttachmentSpec.TextureFormat != FramebufferTextureFormat::None)
 		{
 			m_DepthFormat = WaffleFormatToVulkan(m_DepthAttachmentSpec.TextureFormat);
+			// Depth is multisampled alongside color (all attachments of a pass must match) and never resolved.
 			CreateAttachment(w, h, m_DepthFormat,
 				VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-				m_DepthImage, m_DepthAllocation, m_DepthView);
+				m_DepthImage, m_DepthAllocation, m_DepthView, m_SampleCount);
 		}
 
 		RegisterImGuiDescriptorSets();
@@ -121,12 +186,48 @@ namespace Waffle {
 			m_ColorFormat = WaffleFormatToVulkan(m_ColorAttachmentSpecs[0].TextureFormat);
 	}
 
+	VkResolveModeFlagBits VulkanFramebuffer::ResolveModeForFormat(VkFormat format) const
+	{
+		// Integer attachments have no meaningfully averageable samples - entity picking reads one sample.
+		return IsIntegerFormat(format) ? VK_RESOLVE_MODE_SAMPLE_ZERO_BIT : VK_RESOLVE_MODE_AVERAGE_BIT;
+	}
+
+	std::vector<VkRenderingAttachmentInfo> VulkanFramebuffer::BuildColorAttachments(bool clear)
+	{
+		auto* ctx = VulkanContext::Get();
+		std::vector<VkRenderingAttachmentInfo> colorAttachments(m_ColorImages.size());
+		for (size_t i = 0; i < m_ColorImages.size(); i++)
+		{
+			VkRenderingAttachmentInfo info
+			{
+				.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+				.imageView = m_ColorImageViews[i],
+				.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+				.resolveMode = VK_RESOLVE_MODE_NONE,
+				.resolveImageView = VK_NULL_HANDLE,
+				.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+				.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
+				.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+				.clearValue{.color = ctx->GetClearColor()}
+			};
+			if (IsMultisampled())
+			{
+				// Hardware resolves into the single-sample image while storing the MSAA attachment.
+				info.resolveMode = ResolveModeForFormat(m_ColorFormats[i]);
+				info.resolveImageView = m_ResolveImageViews[i];
+			}
+			colorAttachments[i] = info;
+		}
+		return colorAttachments;
+	}
+
 	void VulkanFramebuffer::Bind()
 	{
 		auto* ctx = VulkanContext::Get();
 		// UNDEFINED depth means no depth attachment; pipelines are created accordingly.
 		ctx->SetActiveRenderingFormats(m_ColorFormats,
-			(m_DepthImage != VK_NULL_HANDLE) ? m_DepthFormat : VK_FORMAT_UNDEFINED);
+			(m_DepthImage != VK_NULL_HANDLE) ? m_DepthFormat : VK_FORMAT_UNDEFINED,
+			m_SampleCount);
 
 		VkCommandBuffer cmd = ctx->GetCurrentCommandBuffer();
 
@@ -150,20 +251,22 @@ namespace Waffle {
 				m_ColorCurrentLayouts[i] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 			}
 		}
-
-		std::vector<VkRenderingAttachmentInfo> colorAttachments(m_ColorImages.size());
-		for (size_t i = 0; i < m_ColorImages.size(); i++)
+		// Resolve targets start the pass in color-attachment layout so the hardware resolve can write them.
+		for (size_t i = 0; i < m_ResolveImages.size(); i++)
 		{
-			colorAttachments[i] =
+			if (m_ResolveCurrentLayouts[i] != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
 			{
-				.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-				.imageView = m_ColorImageViews[i],
-				.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-				.loadOp = m_ClearOnBegin ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
-				.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-				.clearValue{.color = ctx->GetClearColor()}
-			};
+				VulkanUtils::TransitionImageLayout(cmd, m_ResolveImages[i],
+					m_ResolveCurrentLayouts[i],
+					VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+					VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+					VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+					VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+				m_ResolveCurrentLayouts[i] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+			}
 		}
+
+		std::vector<VkRenderingAttachmentInfo> colorAttachments = BuildColorAttachments(m_ClearOnBegin);
 
 		VkRenderingAttachmentInfo depthAttachment{};
 		bool hasDepth = (m_DepthImage != VK_NULL_HANDLE);
@@ -235,25 +338,44 @@ namespace Waffle {
 
 		if (m_IsRendering)
 		{
+			// EndRendering also executes the resolve store ops when multisampled.
 			vkCmdEndRendering(cmd);
 			ctx->SetRenderingActive(false);
 			m_IsRendering = false;
 		}
 		else
 		{
-			// Images are already in SHADER_READ_ONLY_OPTIMAL; re-transitioning would be a validation error.
+			// Images are already in their post-pass layouts; re-transitioning would be a validation error.
 			return;
 		}
 
-		for (size_t i = 0; i < m_ColorImages.size(); i++)
+		if (IsMultisampled())
 		{
-			VulkanUtils::TransitionImageLayout(cmd, m_ColorImages[i],
-				VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-				VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-				VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT,
-				VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-				VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
-			m_ColorCurrentLayouts[i] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			// MSAA images stay in COLOR_ATTACHMENT_OPTIMAL - they are never sampled and the next pass
+			// picks them up there. Only the resolve targets become shader-readable.
+			for (size_t i = 0; i < m_ResolveImages.size(); i++)
+			{
+				VulkanUtils::TransitionImageLayout(cmd, m_ResolveImages[i],
+					VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+					VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+					VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT,
+					VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+					VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+				m_ResolveCurrentLayouts[i] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			}
+		}
+		else
+		{
+			for (size_t i = 0; i < m_ColorImages.size(); i++)
+			{
+				VulkanUtils::TransitionImageLayout(cmd, m_ColorImages[i],
+					VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+					VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+					VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT,
+					VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+					VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+				m_ColorCurrentLayouts[i] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			}
 		}
 
 		auto swapExtent = ctx->GetSwapChainExtent();
@@ -278,6 +400,16 @@ namespace Waffle {
 		Invalidate();
 	}
 
+	void VulkanFramebuffer::SetSampleCount(uint32_t samples)
+	{
+		samples = RenderCommand::ClampSampleCount(samples);
+		if ((uint32_t)m_SampleCount == samples)
+			return;
+
+		m_Specification.Samples = samples;
+		Invalidate();
+	}
+
 	int VulkanFramebuffer::ReadPixel(uint32_t attachmentIndex, int x, int y)
 	{
 		if (attachmentIndex >= m_ColorImages.size())
@@ -288,6 +420,12 @@ namespace Waffle {
 			WF_CORE_WARN("VulkanFramebuffer::ReadPixel currently only supports RED_INTEGER attachments");
 			return -1;
 		}
+
+		// Multisampled targets cannot be copied directly - read from the resolved single-sample image.
+		VkImage sourceImage = GetAttachmentImage(attachmentIndex);
+		std::vector<VkImageLayout>* trackedLayouts = IsMultisampled()
+			? &m_ResolveCurrentLayouts
+			: &m_ColorCurrentLayouts;
 
 		auto* ctx = VulkanContext::Get();
 		VkDevice dev = ctx->GetDevice();
@@ -301,11 +439,11 @@ namespace Waffle {
 			vkCmdEndRendering(cmd);
 			ctx->SetRenderingActive(false);
 
-			VulkanUtils::TransitionImageLayout(cmd, m_ColorImages[attachmentIndex],
-				VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			VulkanUtils::TransitionImageLayout(cmd, sourceImage,
+				(*trackedLayouts)[attachmentIndex], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 				VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
 				VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT);
-			m_ColorCurrentLayouts[attachmentIndex] = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+			(*trackedLayouts)[attachmentIndex] = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 		}
 		else
 		{
@@ -315,15 +453,15 @@ namespace Waffle {
 			cmd = ctx->BeginSingleTimeCommands();
 
 			// Use tracked layout as source to avoid invalid barrier (e.g. SHADER_READ_ONLY after Unbind).
-			VkImageLayout sourceLayout = m_ColorCurrentLayouts[attachmentIndex];
-			VulkanUtils::TransitionImageLayout(cmd, m_ColorImages[attachmentIndex],
+			VkImageLayout sourceLayout = (*trackedLayouts)[attachmentIndex];
+			VulkanUtils::TransitionImageLayout(cmd, sourceImage,
 				sourceLayout,
 				VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 				VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT,
 				VK_ACCESS_2_TRANSFER_READ_BIT,
 				VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
 				VK_PIPELINE_STAGE_2_TRANSFER_BIT);
-			m_ColorCurrentLayouts[attachmentIndex] = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+			(*trackedLayouts)[attachmentIndex] = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 		}
 
 		// Created once and reused: ReadPixel runs per frame while the mouse hovers the viewport,
@@ -358,16 +496,16 @@ namespace Waffle {
 			.imageExtent{.width = 1, .height = 1, .depth = 1}
 		};
 
-		vkCmdCopyImageToBuffer(cmd, m_ColorImages[attachmentIndex],
+		vkCmdCopyImageToBuffer(cmd, sourceImage,
 			VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging, 1, &region);
 
 		if (wasRenderingActive)
 		{
-			VulkanUtils::TransitionImageLayout(cmd, m_ColorImages[attachmentIndex],
+			VulkanUtils::TransitionImageLayout(cmd, sourceImage,
 				VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
 				VK_ACCESS_2_TRANSFER_READ_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
 				VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
-			m_ColorCurrentLayouts[attachmentIndex] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+			(*trackedLayouts)[attachmentIndex] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 
 			if (dev != VK_NULL_HANDLE)
 				vkDeviceWaitIdle(dev);
@@ -392,19 +530,7 @@ namespace Waffle {
 			vkBeginCommandBuffer(cmd, &beginInfo);
 
 			// Resume dynamic rendering with LOAD_OP_LOAD to preserve rendered content.
-			std::vector<VkRenderingAttachmentInfo> colorAttachments(m_ColorImages.size());
-			for (size_t i = 0; i < m_ColorImages.size(); i++)
-			{
-				colorAttachments[i] =
-				{
-					.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-					.imageView = m_ColorImageViews[i],
-					.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-					.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
-					.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-					.clearValue{.color = ctx->GetClearColor()}
-				};
-			}
+			std::vector<VkRenderingAttachmentInfo> colorAttachments = BuildColorAttachments(false);
 
 			VkRenderingAttachmentInfo depthAttachment{};
 			bool hasDepth = (m_DepthImage != VK_NULL_HANDLE);
@@ -440,11 +566,11 @@ namespace Waffle {
 		}
 		else
 		{
-			VulkanUtils::TransitionImageLayout(cmd, m_ColorImages[attachmentIndex],
+			VulkanUtils::TransitionImageLayout(cmd, sourceImage,
 				VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 				VK_ACCESS_2_TRANSFER_READ_BIT, VK_ACCESS_2_SHADER_READ_BIT,
 				VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
-			m_ColorCurrentLayouts[attachmentIndex] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			(*trackedLayouts)[attachmentIndex] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
 			ctx->EndSingleTimeCommands(cmd);
 		}
@@ -519,16 +645,18 @@ namespace Waffle {
 		WF_CORE_ASSERT(index < m_ColorImageViews.size());
 		if (index >= m_ColorImGuiDescriptorSets.size() || !m_ColorImGuiDescriptorSets[index])
 		{
-			if (ImGui::GetCurrentContext() && ImGui::GetIO().BackendRendererUserData &&
-				index < m_ColorSamplers.size() && index < m_ColorImageViews.size())
+			if (ImGui::GetCurrentContext() && ImGui::GetIO().BackendRendererUserData)
 			{
+				VkImageView view = GetAttachmentView(index);
+				VkSampler sampler = GetAttachmentSampler(index);
+
 				if (m_ColorImGuiDescriptorSets.size() <= index)
 					const_cast<VulkanFramebuffer*>(this)->m_ColorImGuiDescriptorSets.resize(m_ColorImages.size(), VK_NULL_HANDLE);
 
 				const_cast<VulkanFramebuffer*>(this)->m_ColorImGuiDescriptorSets[index] =
 					ImGui_ImplVulkan_AddTexture(
-						m_ColorSamplers[index],
-						m_ColorImageViews[index],
+						sampler,
+						view,
 						VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 			}
 		}
@@ -537,7 +665,8 @@ namespace Waffle {
 
 	void VulkanFramebuffer::CreateAttachment(uint32_t width, uint32_t height,
 		VkFormat format, VkImageUsageFlags usage,
-		VkImage& outImage, VmaAllocation& outAllocation, VkImageView& outView)
+		VkImage& outImage, VmaAllocation& outAllocation, VkImageView& outView,
+		VkSampleCountFlagBits samples)
 	{
 		auto* ctx = VulkanContext::Get();
 		VkDevice dev = ctx->GetDevice();
@@ -551,7 +680,7 @@ namespace Waffle {
 		VulkanUtils::CreateImage(ctx->GetVmaAllocator(),
 			width, height, format, VK_IMAGE_TILING_OPTIMAL,
 			usage, VMA_MEMORY_USAGE_AUTO,
-			outImage, outAllocation);
+			outImage, outAllocation, 0, samples);
 
 		outView = VulkanUtils::CreateImageView(dev, outImage, format, aspect);
 	}
@@ -566,8 +695,8 @@ namespace Waffle {
 				ImGui_ImplVulkan_RemoveTexture(m_ColorImGuiDescriptorSets[i]);
 
 			m_ColorImGuiDescriptorSets[i] = ImGui_ImplVulkan_AddTexture(
-				m_ColorSamplers[i],
-				m_ColorImageViews[i],
+				GetAttachmentSampler(i),
+				GetAttachmentView(i),
 				VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 		}
 	}
@@ -595,6 +724,14 @@ namespace Waffle {
 				vkDestroyImageView(dev, m_ColorImageViews[i], nullptr);
 			if (i < m_ColorImages.size() && m_ColorImages[i])
 				vmaDestroyImage(allocator, m_ColorImages[i], m_ColorAllocations[i]);
+
+			// Resolve-side resources (multisampled targets only)
+			if (i < m_ResolveImageViews.size() && m_ResolveImageViews[i])
+				vkDestroyImageView(dev, m_ResolveImageViews[i], nullptr);
+			if (i < m_ResolveSamplers.size() && m_ResolveSamplers[i])
+				vkDestroySampler(dev, m_ResolveSamplers[i], nullptr);
+			if (i < m_ResolveImages.size() && m_ResolveImages[i])
+				vmaDestroyImage(allocator, m_ResolveImages[i], m_ResolveAllocations[i]);
 		}
 		m_ColorImages.clear();
 		m_ColorAllocations.clear();
@@ -602,6 +739,12 @@ namespace Waffle {
 		m_ColorSamplers.clear();
 		m_ColorImGuiDescriptorSets.clear();
 		m_ColorCurrentLayouts.clear();
+
+		m_ResolveImages.clear();
+		m_ResolveAllocations.clear();
+		m_ResolveImageViews.clear();
+		m_ResolveSamplers.clear();
+		m_ResolveCurrentLayouts.clear();
 
 		if (m_DepthImage)
 		{

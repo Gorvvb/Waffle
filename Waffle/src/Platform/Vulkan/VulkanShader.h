@@ -54,7 +54,9 @@ namespace Waffle {
 			VkFormat depthFormat,
 			int blendMode,
 			bool depthTest,
-			bool depthWrite);
+			bool depthWrite,
+			VkSampleCountFlagBits sampleCount = VK_SAMPLE_COUNT_1_BIT,
+			int cullMode = 0);
 
 		// Flush push constants into the current command buffer (called before draw calls).
 		void FlushPushConstants(VkCommandBuffer cmd) const;
@@ -93,6 +95,8 @@ namespace Waffle {
 			int BlendMode = 1; // GraphicsPipeline::Desc::BlendMode
 			bool DepthTest = true;
 			bool DepthWrite = true;
+			int CullMode = 0;  // GraphicsPipeline::Desc::CullMode
+			VkSampleCountFlagBits SampleCount = VK_SAMPLE_COUNT_1_BIT; // must match the render target's attachments
 
 			bool operator==(const PipelineKey& o) const;
 		};

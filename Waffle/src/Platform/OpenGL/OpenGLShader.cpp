@@ -253,8 +253,12 @@ namespace Waffle {
 				shaderc::SpvCompilationResult module = compiler.CompileGlslToSpv(source, Utils::GLShaderStageToShaderC(stage), m_FilePath.c_str(), options);
 				if (module.GetCompilationStatus() != shaderc_compilation_status_success)
 				{
-					WF_CORE_ERROR(module.GetErrorMessage());
-					WF_CORE_ASSERT(false);
+					WF_CORE_ERROR("Vulkan SPIR-V compile failed for '{0}':\n{1}", m_FilePath, module.GetErrorMessage());
+					WF_CORE_ASSERT(false, "Shader compilation failure!");
+					// Bail out here instead of continuing with empty SPIR-V (which would crash or
+					// silently produce a broken program, especially in release where asserts are gone).
+					m_CompileFailed = true;
+					return;
 				}
 
 				shaderData[stage] = std::vector<uint32_t>(module.cbegin(), module.cend());
@@ -280,6 +284,9 @@ namespace Waffle {
 
 	void OpenGLShader::CompileOrGetOpenGLBinaries()
 	{
+		if (m_CompileFailed)
+			return;
+
 		auto& shaderData = m_OpenGLSPIRV;
 
 		shaderc::Compiler compiler;
@@ -345,8 +352,10 @@ namespace Waffle {
 				shaderc::SpvCompilationResult module = compiler.CompileGlslToSpv(source, Utils::GLShaderStageToShaderC(stage), m_FilePath.c_str(), options);
 				if (module.GetCompilationStatus() != shaderc_compilation_status_success)
 				{
-					WF_CORE_ERROR(module.GetErrorMessage());
-					WF_CORE_ASSERT(false);
+					WF_CORE_ERROR("OpenGL SPIR-V compile failed for '{0}':\n{1}", m_FilePath, module.GetErrorMessage());
+					WF_CORE_ASSERT(false, "Shader compilation failure!");
+					m_CompileFailed = true;
+					return;
 				}
 
 				shaderData[stage] = std::vector<uint32_t>(module.cbegin(), module.cend());
@@ -369,6 +378,9 @@ namespace Waffle {
 
 	void OpenGLShader::CreateProgram()
 	{
+		if (m_CompileFailed)
+			return; // IsValid() stays false - ShaderLibrary keeps the last working version
+
 		GLuint program = glCreateProgram();
 
 		std::vector<GLuint> shaderIDs;

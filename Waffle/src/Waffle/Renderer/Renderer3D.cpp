@@ -21,13 +21,13 @@ namespace Waffle {
 	{
 		glm::vec3 Position;
 		glm::vec3 Normal;
+		glm::vec4 Tangent;        // xyz = world-space tangent (normal matrix applied), w = UV handedness
 		glm::vec2 TexCoord;
 		glm::vec4 Color;
 		glm::vec2 TilingFactor;
-		float Shininess;
-		float TexIndex;
-
-		// Editor only
+		glm::vec4 TexIndices;     // flat: albedo / normal / ORM / emissive slot; 0 = none (white)
+		glm::vec4 PBRParams;      // flat: metallic, roughness, ambient occlusion, normal scale
+		glm::vec3 EmissiveColor;  // flat: sRGB color premultiplied by strength (shader linearizes)
 		int EntityID;
 	};
 
@@ -52,6 +52,13 @@ namespace Waffle {
 		std::array<Ref<Texture2D>, 32> TextureSlots;
 		uint32_t TextureSlotIndex = 1; // 0 = white texture
 		Ref<Texture2D> WhiteTexture;
+
+		// FindOrAddTextureSlot's one-entry cache (mirrors Renderer2D).
+		Texture2D* LastSlotTexture = nullptr;
+		uint32_t LastSlotIndex = 0;
+
+		// Bumped by StartBatch so multi-slot resolution can detect a flush between slots.
+		uint64_t BatchGeneration = 0;
 
 		Renderer3D::Statistics Stats;
 		Frustum2D ActiveFrustum;
@@ -83,11 +90,13 @@ namespace Waffle {
 		s_Data.MeshVertexBuffer->SetLayout({
 			{ ShaderDataType::Float3, "a_Position"		},
 			{ ShaderDataType::Float3, "a_Normal"		},
+			{ ShaderDataType::Float4, "a_Tangent"		},
 			{ ShaderDataType::Float2, "a_TexCoord"		},
 			{ ShaderDataType::Float4, "a_Color"			},
 			{ ShaderDataType::Float2, "a_TilingFactor"	},
-			{ ShaderDataType::Float,  "a_Shininess"		},
-			{ ShaderDataType::Float,  "a_TexIndex"		},
+			{ ShaderDataType::Float4, "a_TexIndices"	},
+			{ ShaderDataType::Float4, "a_PBRParams"		},
+			{ ShaderDataType::Float3, "a_EmissiveColor"	},
 			{ ShaderDataType::Int,    "a_EntityID"		}
 		});
 		s_Data.MeshVertexArray->AddVertexBuffer(s_Data.MeshVertexBuffer);
@@ -191,7 +200,39 @@ namespace Waffle {
 		s_Data.VertexBufferPtr = s_Data.VertexBufferBase;
 		s_Data.IndexBufferPtr = s_Data.IndexBufferBase;
 		s_Data.TextureSlotIndex = 1;
+		s_Data.LastSlotTexture = nullptr; // the pool reset - a cached index would point at nothing
+		s_Data.LastSlotIndex = 0;
+		s_Data.BatchGeneration++;
 		s_Data.Commands.clear();
+	}
+
+	// Returns the batch slot serving `texture`, binding it into a free slot when needed
+	// (flushing first when full) - mirrors Renderer2D::FindOrAddTextureSlot.
+	float Renderer3D::FindOrAddTextureSlot(const Ref<Texture2D>& texture)
+	{
+		if (texture.get() == s_Data.LastSlotTexture)
+			return (float)s_Data.LastSlotIndex;
+
+		for (uint32_t i = 1; i < s_Data.TextureSlotIndex; i++)
+		{
+			if (*s_Data.TextureSlots[i].get() == *texture.get())
+			{
+				s_Data.LastSlotTexture = texture.get();
+				s_Data.LastSlotIndex = i;
+				return (float)i;
+			}
+		}
+
+		if (s_Data.TextureSlotIndex >= s_Data.TextureSlots.size())
+			NextBatch(); // pool full: flush and start fresh, the caller re-resolves its indices
+
+		float index = (float)s_Data.TextureSlotIndex;
+		s_Data.TextureSlots[s_Data.TextureSlotIndex] = texture;
+		s_Data.TextureSlotIndex++;
+
+		s_Data.LastSlotTexture = texture.get();
+		s_Data.LastSlotIndex = (uint32_t)index;
+		return index;
 	}
 
 	// Normal matrix: normals must be transformed by the inverse transpose of the model matrix
@@ -228,37 +269,33 @@ namespace Waffle {
 		const size_t vertexCount = vertices.size();
 		const size_t indexCount = indices.size();
 
-		if ((uint32_t)(s_Data.VertexBufferPtr - s_Data.VertexBufferBase) + vertexCount > s_Data.MaxVertices)
+		// A single mesh over the whole batch budget can never fit, even after a flush.
+		if (vertexCount > s_Data.MaxVertices)
 		{
-			WF_CORE_WARN("Renderer3D: vertex budget exhausted, dropping a mesh ({0} vertices)", vertexCount);
+			WF_CORE_ERROR("Renderer3D: mesh '{0}' has {1} vertices, over the {2}-vertex batch budget - skipping it",
+				mesh->GetPath(), vertexCount, s_Data.MaxVertices);
 			return;
 		}
 
-		// Texture slot (same atlas scheme as 2D; slot 0 is the white fallback).
-		float texIndex = 0.0f;
-		if (params.Texture)
+		if ((uint32_t)(s_Data.VertexBufferPtr - s_Data.VertexBufferBase) + vertexCount > s_Data.MaxVertices)
+			NextBatch(); // overflow: flush what we have and start a fresh batch instead of dropping the mesh
+
+		// Resolve the material's texture slots (same atlas scheme as 2D; slot 0 = none/white).
+		// A flush can hit mid-resolution when the pool fills - the batch generation detects it
+		// and re-resolves all four indices on the fresh batch (a mesh needs at most 4 of 32 slots,
+		// so one retry always fits).
+		glm::vec4 texIndices(0.0f);
+		for (;;)
 		{
-			for (uint32_t i = 1; i < s_Data.TextureSlotIndex; i++)
-			{
-				if (*s_Data.TextureSlots[i].get() == *params.Texture.get())
-				{
-					texIndex = (float)i;
-					break;
-				}
-			}
-			if (texIndex == 0.0f)
-			{
-				if (s_Data.TextureSlotIndex >= 32)
-				{
-					WF_CORE_WARN("Renderer3D: texture slot budget exhausted, drawing '{0}' untextured", params.Texture->GetPath());
-				}
-				else
-				{
-					texIndex = (float)s_Data.TextureSlotIndex;
-					s_Data.TextureSlots[s_Data.TextureSlotIndex] = params.Texture;
-					s_Data.TextureSlotIndex++;
-				}
-			}
+			const uint64_t generation = s_Data.BatchGeneration;
+			texIndices = {
+				params.AlbedoTexture   ? FindOrAddTextureSlot(params.AlbedoTexture)   : 0.0f,
+				params.NormalTexture   ? FindOrAddTextureSlot(params.NormalTexture)   : 0.0f,
+				params.ORMTexture      ? FindOrAddTextureSlot(params.ORMTexture)      : 0.0f,
+				params.EmissiveTexture ? FindOrAddTextureSlot(params.EmissiveTexture) : 0.0f,
+			};
+			if (s_Data.BatchGeneration == generation)
+				break;
 		}
 
 		const glm::mat3 normalMatrix = glm::inverseTranspose(glm::mat3(transform));
@@ -268,11 +305,21 @@ namespace Waffle {
 		{
 			batchVertex->Position = transform * glm::vec4(vertex.Position, 1.0f);
 			batchVertex->Normal = glm::normalize(normalMatrix * vertex.Normal);
+
+			// Tangents transform like normals; the shader orthonormalizes against the final normal.
+			glm::vec3 worldTangent = normalMatrix * glm::vec3(vertex.Tangent);
+			float tangentLengthSq = glm::dot(worldTangent, worldTangent);
+			worldTangent = (tangentLengthSq > 1e-10f)
+				? worldTangent / glm::sqrt(tangentLengthSq)
+				: batchVertex->Normal;
+			batchVertex->Tangent = glm::vec4(worldTangent, vertex.Tangent.w);
+
 			batchVertex->TexCoord = vertex.TexCoord;
 			batchVertex->Color = params.Color;
 			batchVertex->TilingFactor = params.TilingFactor;
-			batchVertex->Shininess = params.Shininess;
-			batchVertex->TexIndex = texIndex;
+			batchVertex->TexIndices = texIndices;
+			batchVertex->PBRParams = glm::vec4(params.Metallic, params.Roughness, params.AOFactor, params.NormalScale);
+			batchVertex->EmissiveColor = params.EmissiveColor * params.EmissiveStrength;
 			batchVertex->EntityID = entityID;
 			batchVertex++;
 		}
@@ -295,13 +342,10 @@ namespace Waffle {
 		return s_Data.ActiveFrustum.IsVisible(min, max);
 	}
 
-	void Renderer3D::EndScene()
+	void Renderer3D::Flush()
 	{
-		WF_PROFILE_FUNCTION();
-
 		if (s_Data.Commands.empty())
 			return;
-
 
 		uint32_t vertexDataSize = (uint32_t)((uint8_t*)s_Data.VertexBufferPtr - (uint8_t*)s_Data.VertexBufferBase);
 		if (vertexDataSize)
@@ -318,16 +362,37 @@ namespace Waffle {
 
 		CommandBuffer* cmd = Renderer::GetCommandBuffer();
 
+		// The pipeline is identical for every command in the batch - bind it once. Texture counts
+		// are monotonic within a batch (slots only accumulate), so one bind covers every
+		// consecutive command sharing the same count.
+		cmd->BindPipeline(s_Data.MeshPipeline);
+		uint32_t boundTextureCount = 0;
 		for (const auto& command : s_Data.Commands)
 		{
 			if (command.IndexTotal == 0)
 				continue;
 
-			cmd->BindTextures(0, s_Data.TextureSlots.data(), command.TextureCount);
-			cmd->BindPipeline(s_Data.MeshPipeline);
+			if (command.TextureCount != boundTextureCount)
+			{
+				cmd->BindTextures(0, s_Data.TextureSlots.data(), command.TextureCount);
+				boundTextureCount = command.TextureCount;
+			}
 			cmd->DrawIndexed(s_Data.MeshVertexArray, command.IndexTotal, command.IndexOffset);
+			s_Data.Stats.DrawCalls++;
 		}
+	}
 
+	void Renderer3D::NextBatch()
+	{
+		Flush();
+		StartBatch();
+	}
+
+	void Renderer3D::EndScene()
+	{
+		WF_PROFILE_FUNCTION();
+
+		Flush();
 		StartBatch();
 	}
 
